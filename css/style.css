@@ -248,7 +248,7 @@ img { max-width: 100%; display: block; }
   background: #1b2618;
   padding: 12px;
 }
-.ghost-drag, .ghost {
+.drag-ghost {
   position: fixed;
   z-index: 40;
   pointer-events: none;

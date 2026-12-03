@@ -229,7 +229,7 @@
         e.preventDefault();
         try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
         var ghost = el.cloneNode(true);
-        ghost.className = "ghost";
+        ghost.className = "drag-ghost";
         ghost.style.width = el.offsetWidth + "px";
         ghost.style.height = el.offsetHeight + "px";
         document.body.appendChild(ghost);

@@ -1,0 +1,463 @@
+/* Every on-screen control, at a phone width, a tablet width, and a desktop width.
+   The play is the same. Only the viewport changes. */
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const puppeteer = require("puppeteer-core");
+
+const root = path.resolve(__dirname, "..");
+const port = 8766;
+const KEY = "mk-spellblade-run";
+
+function serve() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const rel = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+    const file = path.normalize(path.join(root, rel));
+    if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404);
+      res.end("missing");
+      return;
+    }
+    res.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream" });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));
+}
+
+async function fits(page) {
+  const box = await page.evaluate(() => ({
+    sw: document.documentElement.scrollWidth,
+    cw: document.documentElement.clientWidth
+  }));
+  assert.ok(box.sw <= box.cw + 1, "page is wider than the viewport (" + box.sw + " > " + box.cw + ")");
+}
+
+async function clickVisible(page, selector) {
+  const handle = await page.waitForSelector(selector, { visible: true, timeout: 8000 });
+  await handle.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  const box = await handle.boundingBox();
+  const vp = page.viewport();
+  assert.ok(box && box.width >= 8 && box.height >= 8, selector + " is not visible");
+  assert.ok(box.x >= -1 && box.y >= -1 && box.x + 8 <= vp.width && box.y + 8 <= vp.height, selector + " is outside the viewport");
+  const covered = await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 24), r.top + Math.min(r.height / 2, 18));
+    if (!hit) return "nothing";
+    if (hit === el || el.contains(hit) || hit.contains(el)) return "";
+    return hit.className || hit.tagName;
+  }, selector);
+  assert.equal(covered, "", selector + " is covered by " + covered);
+  await handle.click();
+  await fits(page);
+}
+
+async function drag(page, from, to) {
+  await from.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const a = await from.boundingBox();
+  assert.ok(a && a.y >= 0 && a.y < page.viewport().height, "drag source is off screen");
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await to.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const b = await to.boundingBox();
+  assert.ok(b && b.y >= 0 && b.y < page.viewport().height, "drop target is off screen");
+  await page.mouse.move(b.x + Math.min(Math.max(b.width / 2, 12), b.width - 8), b.y + Math.min(b.height / 2, 28), { steps: 18 });
+  await page.mouse.up();
+}
+
+async function dropDie(page, index, selector) {
+  const die = (await page.$$(".dice-row .die"))[index];
+  const target = await page.waitForSelector(selector);
+  await drag(page, die, target);
+}
+
+async function text(page) {
+  return page.evaluate(() => document.body.innerText);
+}
+
+async function save(page, fn, ...args) {
+  await page.evaluate(fn, ...args);
+  await page.reload({ waitUntil: "networkidle0" });
+}
+
+async function armPuzzle(page, values, enemy) {
+  await save(page, (vals, goal) => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.screen = "fight";
+    run.outcome = null;
+    run.resolution = null;
+    run.choice = null;
+    run.fight.enemyDice = [goal];
+    run.fight.enemyBase = goal;
+    run.fight.level = 1;
+    run.fight.phaseN = 1;
+    run.fight.expr = [];
+    run.fight.steps = [];
+    run.fight.caret = 0;
+    run.fight.exponents = {};
+    run.fight.root = null;
+    run.fight.dark = null;
+    run.fight.awaiting = null;
+    run.fight.rollImpossible = false;
+    run.fight.rerollPick = [];
+    run.fight.dice.forEach((d, i) => { if (vals[i] != null) d.value = vals[i]; });
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  }, values, enemy);
+}
+
+async function buildFour(page) {
+  await clickVisible(page, '[data-act=paren][data-p="("]');
+  await dropDie(page, 0, ".expr");
+  await clickVisible(page, '[data-act=op][data-op="+"]');
+  await dropDie(page, 1, ".expr");
+  await clickVisible(page, '[data-act=paren][data-p=")"]');
+  await clickVisible(page, '[data-act=op][data-op="*"]');
+  await clickVisible(page, '[data-act=paren][data-p="("]');
+  await dropDie(page, 2, ".expr");
+  await clickVisible(page, '[data-act=op][data-op="/"]');
+  await dropDie(page, 3, ".expr");
+  await clickVisible(page, '[data-act=paren][data-p=")"]');
+}
+
+async function play(page) {
+  await page.goto("http://127.0.0.1:" + port + "/", { waitUntil: "networkidle0" });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" });
+  await fits(page);
+
+  await clickVisible(page, '[data-act=set-ver][data-v=spell]');
+  assert.equal(await page.$eval('[data-act=set-ver][data-v=spell]', (n) => n.getAttribute("aria-pressed")), "true");
+  await clickVisible(page, '[data-act=set-ver][data-v=base]');
+  assert.equal(await page.$eval('[data-act=set-ver][data-v=base]', (n) => n.getAttribute("aria-pressed")), "true");
+  await clickVisible(page, '[data-act=set-dif][data-d=hard]');
+  await clickVisible(page, '[data-act=set-dif][data-d=random]');
+  await clickVisible(page, '[data-act=set-dif][data-d=easy]');
+  assert.equal(await page.$eval('[data-act=set-dif][data-d=easy]', (n) => n.getAttribute("aria-pressed")), "true");
+
+  await clickVisible(page, '[data-act=hist]');
+  assert.match(await text(page), /还没有打完或放弃的对局/);
+  await clickVisible(page, '[data-act=back]');
+  await clickVisible(page, '[data-act=start]');
+  await page.waitForSelector(".qmark");
+  await fits(page);
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.middle = ["the-grey", "wrought-ape", "clockwork-fiend", "river-guard", "forest-titan", "flameborn"];
+    run.level2 = [];
+    run.bossId = "cerulean-sorcerer";
+    run.tier = "l1";
+    run.fight.enemyDice = [4];
+    run.fight.enemyBase = 4;
+    run.fight.expr = [];
+    run.fight.steps = [];
+    run.fight.caret = 0;
+    run.fight.exponents = {};
+    run.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await page.waitForSelector(".qmark");
+
+  await clickVisible(page, ".qmark");
+  assert.match(await page.$eval(".modal", (n) => n.textContent), /NO EXPONENTS ALLOWED/);
+  await clickVisible(page, "[data-act=close-hint]");
+  assert.equal(await page.$(".modal"), null);
+
+  await clickVisible(page, ".dice-row .die");
+  assert.ok(await page.$(".die.picked"));
+  await clickVisible(page, ".die.picked");
+  assert.equal(await page.$(".die.picked"), null);
+
+  await clickVisible(page, '[data-act=op][data-op="-"]');
+  await clickVisible(page, "[data-act=del]");
+  assert.equal((await page.$eval(".expr", (n) => n.textContent)).trim(), "");
+  await dropDie(page, 0, ".expr");
+  await clickVisible(page, "[data-act=rm]");
+  await clickVisible(page, "[data-act=clear]");
+
+  await dropDie(page, 0, '[data-drop=exponent][data-op=add]');
+  assert.match(await page.$eval(".error", (n) => n.textContent), /禁止指数/);
+
+  await dropDie(page, 0, ".expr");
+  await page.click("[data-act=solve]");
+  assert.match(await page.$eval(".error", (n) => n.textContent), /至少要使用 4 颗骰子/);
+
+  await clickVisible(page, "[data-act=clear]");
+  await dropDie(page, 0, ".expr");
+  await clickVisible(page, '[data-act=op][data-op="+"]');
+  const runId = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).id);
+  const hp = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp);
+  await page.reload({ waitUntil: "networkidle0" });
+  await page.waitForSelector(".expr .token");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).id), runId);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp), hp);
+  assert.deepEqual(await page.$$eval(".dice-row .die", (nodes) => nodes.map((n) => n.getAttribute("aria-label"))), ["1点", "1点", "2点", "1点"]);
+  assert.match(await page.$eval(".expr", (n) => n.textContent), /1/);
+  assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
+  assert.equal(await page.$eval("img.art", (n) => n.alt), "Silent Knight");
+
+  await clickVisible(page, "[data-act=clear]");
+  await clickVisible(page, ".dice-row .die");
+  const hpBefore = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp);
+  await clickVisible(page, "[data-act=reroll]");
+  const hpAfter = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp);
+  assert.equal(hpAfter, hpBefore - 1);
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.fight.enemyBase = 4;
+    run.fight.enemyDice = [4];
+    run.fight.expr = [];
+    run.fight.steps = [];
+    run.fight.exponents = {};
+    run.fight.rollImpossible = false;
+    const vals = [1, 1, 2, 1];
+    run.fight.dice.forEach((d, i) => { if (vals[i] != null) d.value = vals[i]; });
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await buildFour(page);
+  await clickVisible(page, "[data-act=solve]");
+  await page.waitForSelector("[data-act=up-die]");
+  assert.match(await text(page), /击败了 Silent Knight/);
+  assert.equal(await page.$('img[alt="Make Camp"]'), null);
+  assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), true);
+  for (const op of ["add", "sub", "mul", "div"]) {
+    assert.equal(await page.$eval('[data-act=up-op][data-op="' + op + '"]', (n) => n.disabled), false);
+  }
+  await clickVisible(page, "[data-act=up-die]");
+  await page.waitForSelector("[data-act=choose]");
+  const picks = await page.$$("[data-act=choose]");
+  assert.equal(picks.length, 2);
+  await fits(page);
+  await clickVisible(page, '[data-act=choose][data-id="the-grey"]');
+  await page.waitForSelector(".qmark");
+  assert.equal(await page.$eval("img.art", (n) => n.alt), "The Grey");
+
+  await armPuzzle(page, [1, 1, 2, 1, 6], 4);
+  await dropDie(page, 0, '[data-drop=exponent][data-op=add]');
+  await clickVisible(page, "[data-act=clear-exp]");
+  await buildFour(page);
+  await clickVisible(page, "[data-act=solve]");
+  await page.waitForSelector("[data-act=up-body]");
+  assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), false);
+  await clickVisible(page, "[data-act=up-body]");
+
+  for (const op of ["add", "sub", "mul", "div"]) {
+    await save(page, () => {
+      const saved = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+      const temp = MK.createRun("base", "easy", () => 0);
+      temp.id = saved.id;
+      temp.historyFights = saved.historyFights;
+      temp.upgrades = saved.upgrades;
+      temp.hp = saved.hp;
+      temp.actionCubes = saved.actionCubes;
+      temp.ops = saved.ops;
+      temp.diceCount = 4;
+      temp.tier = "l2";
+      temp.middle = [];
+      temp.level2 = ["the-grey"];
+      temp.bossId = "cerulean-sorcerer";
+      temp.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
+      temp.fight.enemyDice = [4];
+      temp.fight.enemyBase = 4;
+      temp.fight.expr = [];
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(temp));
+    });
+    await buildFour(page);
+    await clickVisible(page, "[data-act=solve]");
+    await page.waitForSelector('[data-act=up-op][data-op="' + op + '"]');
+    await clickVisible(page, '[data-act=up-op][data-op="' + op + '"]');
+  }
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    const temp = MK.createRun("base", "hard", () => 0);
+    run.fight = temp.fight;
+    run.screen = "fight";
+    run.outcome = null;
+    run.resolution = null;
+    run.fight.dice.forEach((d, i) => { d.value = [2, 3, 3, 5][i]; });
+    run.fight.enemyDice = [3];
+    run.fight.enemyBase = 3;
+    run.fight.expr = [];
+    run.fight.steps = [];
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await dropDie(page, 0, ".expr");
+  await clickVisible(page, '[data-act=op][data-op="+"]');
+  await dropDie(page, 1, ".expr");
+  await clickVisible(page, "[data-act=step]");
+  assert.match(await text(page), /第 1 步/);
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.screen = "fight";
+    run.outcome = null;
+    run.fight.cardId = "the-nice-one";
+    run.fight.awaiting = "nice";
+    run.fight.niceLeft = 3;
+    run.fight.dice = [];
+    run.fight.expr = [];
+    run.fight.steps = [];
+    ["add", "mul"].forEach((op) => run.fight.rows[op].boxes.forEach((b) => { b.blocked = true; }));
+    ["sub", "div"].forEach((op) => run.fight.rows[op].boxes.forEach((b) => { b.blocked = false; b.enchanted = false; }));
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await clickVisible(page, '[data-act=nice][data-op=sub]');
+  await clickVisible(page, '[data-act=nice][data-op=div]');
+  await clickVisible(page, "[data-act=nice-go]");
+  await page.waitForSelector(".dice-row .die");
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.screen = "fight";
+    run.outcome = null;
+    run.version = "base";
+    run.fight.cardId = "pale-whisper";
+    run.fight.awaiting = null;
+    run.fight.expr = [];
+    if (!run.fight.dice.length) run.fight.dice = [{ id: "dx", value: 1 }];
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await clickVisible(page, "[data-act=vanish]");
+  const vanished = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).historyFights.some((f) => f.result === "vanish"));
+  assert.equal(vanished, true);
+  assert.doesNotMatch(await text(page), /你倒下了/);
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.screen = "fight";
+    run.outcome = null;
+    run.resolution = null;
+    run.fight.cardId = "cerulean-sorcerer";
+    run.fight.awaiting = null;
+    run.fight.expr = [];
+    run.fight.rerollPick = [];
+    if (run.ops.add.boxes.length < 2) run.ops.add.boxes.unshift({ enchanted: false });
+    if (!run.fight.rows.add.boxes[1]) run.fight.rows.add.boxes.unshift({ blocked: true, enchanted: false, dispelled: false, holdsExponent: false });
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await clickVisible(page, '[data-act=pick-op][data-op=add]');
+  assert.match(await page.$eval('[data-act=pick-op][data-op=add]', (n) => n.className), /primary/);
+  await clickVisible(page, ".dice-row .die");
+  await clickVisible(page, "[data-act=reroll]");
+
+  await clickVisible(page, ".topbar [data-act=hist]");
+  await clickVisible(page, "[data-act=back]");
+  await page.waitForSelector(".qmark");
+  await clickVisible(page, ".topbar [data-act=abandon]");
+  assert.match(await text(page), /你离开了林子/);
+  await clickVisible(page, "[data-act=hist]");
+  await clickVisible(page, "[data-act=hist-open]");
+  assert.match(await text(page), /放弃/);
+  await clickVisible(page, "[data-act=hist]");
+  await clickVisible(page, "[data-act=back]");
+  await clickVisible(page, "[data-act=title]");
+  await page.waitForSelector("[data-act=start]");
+
+  await clickVisible(page, '[data-act=set-ver][data-v=spell]');
+  await clickVisible(page, '[data-act=set-dif][data-d=easy]');
+  await clickVisible(page, "[data-act=start]");
+  await page.waitForSelector("[data-drop=root]");
+  await fits(page);
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    run.fight.enemyDice = [5];
+    run.fight.enemyBase = 5;
+    run.fight.expr = [];
+    run.fight.steps = [];
+    run.fight.exponents = {};
+    run.fight.root = null;
+    run.fight.dark = null;
+    run.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await dropDie(page, 0, "[data-drop=root]");
+  await clickVisible(page, "[data-act=cast-root]");
+  assert.match(await text(page), /Root Bind/);
+  await clickVisible(page, "[data-act=undo-root]");
+  await dropDie(page, 0, "[data-drop=dark]");
+  assert.match(await page.$eval(".target .num", (n) => n.textContent.trim()), /^4$/);
+  await buildFour(page);
+  await clickVisible(page, "[data-act=solve]");
+  await page.waitForSelector('img[alt="Make Camp"]');
+  assert.ok(await page.$('img[alt="Make Camp"]'));
+  await clickVisible(page, "[data-act=up-die]");
+  await page.waitForSelector("[data-act=choose]");
+  const spellPick = await page.$eval("[data-act=choose]", (n) => n.getAttribute("data-id"));
+  await clickVisible(page, '[data-act=choose][data-id="' + spellPick + '"]');
+  await page.waitForSelector("[data-act=dispel]");
+  await clickVisible(page, "[data-act=dispel]");
+  await clickVisible(page, "[data-act=undispel]");
+
+  await save(page, () => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    const temp = MK.createRun("spell", "hard", () => 0);
+    run.fight = temp.fight;
+    run.screen = "fight";
+    run.outcome = null;
+    run.version = "spell";
+    run.fight.expr = [];
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+  });
+  await page.waitForSelector("[data-drop=mirror]");
+  const mirrorValue = await page.$eval(".dice-row .die", (n) => n.getAttribute("aria-label").replace("点", ""));
+  await dropDie(page, 0, "[data-drop=mirror]");
+  assert.equal((await page.$eval(".target .num", (n) => n.textContent)).trim(), mirrorValue);
+
+  await clickVisible(page, ".topbar [data-act=abandon]");
+  await clickVisible(page, "[data-act=title]");
+
+  await clickVisible(page, '[data-act=set-ver][data-v=base]');
+  await clickVisible(page, '[data-act=set-dif][data-d=easy]');
+  await clickVisible(page, "[data-act=start]");
+  await page.waitForSelector("[data-act=reroll]");
+  for (let i = 0; i < 3; i++) {
+    await clickVisible(page, ".dice-row .die");
+    await clickVisible(page, "[data-act=reroll]");
+  }
+  await clickVisible(page, "[data-act=giveup]");
+  assert.match(await text(page), /你倒下了/);
+  await clickVisible(page, "[data-act=hist]");
+  assert.match(await text(page), /失败/);
+  assert.match(await text(page), /放弃/);
+  await fits(page);
+}
+
+test("player controls work on a phone, a tablet, and a desktop", { timeout: 240000 }, async () => {
+  const server = await serve();
+  const browser = await puppeteer.launch({
+    executablePath: "/usr/bin/google-chrome",
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"]
+  });
+  const widths = [
+    { name: "phone", width: 390, height: 844 },
+    { name: "tablet", width: 768, height: 1024 },
+    { name: "desktop", width: 1280, height: 800 }
+  ];
+  try {
+    for (const size of widths) {
+      const context = await browser.createBrowserContext();
+      const page = await context.newPage();
+      await page.setViewport({ width: size.width, height: size.height });
+      try {
+        await play(page);
+      } catch (err) {
+        await page.screenshot({ path: "/tmp/ui-" + size.name + ".png", fullPage: true }).catch(() => {});
+        const body = await page.evaluate(() => document.body.innerText).catch(() => "");
+        err.message = size.name + " " + size.width + "x" + size.height + ": " + err.message + "\n" + body.slice(0, 1200);
+        throw err;
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
