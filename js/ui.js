@@ -177,7 +177,7 @@
     if (name === "abandon") return apply(MK.abandon(run));
     if (name === "up-die") return apply(MK.chooseUpgrade(run, { type: "die" }));
     if (name === "up-body") return apply(MK.chooseUpgrade(run, { type: "body" }));
-    if (name === "up-op") return apply(MK.chooseUpgrade(run, { type: "op", op: el.getAttribute("data-op") }));
+    if (name === "up-ops") return apply(MK.chooseUpgrade(run, { type: "ops" }));
     if (name === "choose") return apply(MK.selectChoice(run, el.getAttribute("data-id")));
     if (name === "dispel") return apply(MK.dispel(run, el.getAttribute("data-op"), Number(el.getAttribute("data-i"))));
     if (name === "undispel") return apply(MK.undoDispel(run, el.getAttribute("data-op"), Number(el.getAttribute("data-i"))));
@@ -500,26 +500,33 @@
     if (res.diePenalty) lines.push("未使用的骰子使你失去 " + res.diePenalty + " 点生命。");
     if (res.cubePenalty) lines.push("未使用的行动方块使你失去 " + res.cubePenalty + " 点生命。");
     if (!lines.length) lines.push("这次没有因为剩余骰子或方块改变生命。");
-    var bodyLabel = "收下卡面上的奖励";
     var bits = [];
     if (card.heart) bits.push("+1 生命");
     if (card.cube) bits.push("+1 行动方块");
-    if (bits.length) bodyLabel += "（" + bits.join("，") + "）";
+    var bodyLabel = bits.length ? "左侧全部收下（" + bits.join("，") + "）" : "左侧没有生命或行动方块";
     var bodyDisabled = (!card.heart && !card.cube) || (card.cube && !card.heart && run.actionCubes >= limits.cubes);
     var camp = "";
     if (run.version === "spell") {
       camp = '<img class="art" alt="Make Camp" src="assets/cards/page-03-card-01.png" style="max-width:280px;margin-bottom:12px">' +
         '<p class="tiny">扎营：升级放在这里。法术刃多带了一颗升级骰和一颗行动方块，上限是 ' + limits.dice + " 颗骰、" + limits.cubes + " 颗行动方块。</p>";
     }
-    var opButtons = OPS.map(function (op) {
-      return '<button type="button" class="btn" data-act="up-op" data-op="' + op + '">' + LABELS[op] + " +1</button>";
-    }).join("");
+    var rightBits = OPS.map(function (op) {
+      var enchanted = card.condition !== "no-enchant" && card.enchanted.indexOf(op) >= 0;
+      var spec = card.blocks[op];
+      var blocked = !enchanted && (spec.arrow || spec.crosses);
+      var bit = LABELS[op] + " +1";
+      if (blocked) bit += "封锁";
+      if (enchanted) bit += "附魔";
+      return bit;
+    }).join("，");
+    var opsFull = OPS.every(function (op) { return run.ops[op].boxes.length >= 7; });
     app.innerHTML = banner() + '<main class="shell">' + topStats() + camp +
       '<section class="panel"><h2>击败了 ' + esc(card.name) + "</h2><p>" + lines.join("") + " 现在生命 " + run.hp + "。</p>" +
-      "<h3>选一项升级</h3><div class=\"actions\">" +
-      '<button type="button" class="btn" data-act="up-die"' + (run.diceCount >= limits.dice ? " disabled" : "") + ">额外一颗骰子（下一场才可用）</button>" +
+      "<h3>三选一</h3><div class=\"actions\">" +
+      '<button type="button" class="btn" data-act="up-die"' + (run.diceCount >= limits.dice ? " disabled" : "") + ">放弃这张牌，换一颗骰子</button>" +
       '<button type="button" class="btn" data-act="up-body"' + (bodyDisabled ? " disabled" : "") + ">" + esc(bodyLabel) + "</button>" +
-      "</div><p class=\"tiny\">或让一种运算多用一次：</p><div class=\"actions\">" + opButtons + "</div></section></main>";
+      '<button type="button" class="btn" data-act="up-ops"' + (opsFull ? " disabled" : "") + ">右侧全部收下</button>" +
+      "</div><p class=\"tiny\">右侧一次收下整列：" + esc(rightBits) + "。封锁和附魔留在新格子上，之后每场都在。</p></section></main>";
   }
 
   function renderEnd() {

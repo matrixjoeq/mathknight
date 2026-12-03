@@ -307,9 +307,8 @@ async function play(page) {
   assert.match(await text(page), /击败了 Silent Knight/);
   assert.equal(await page.$('img[alt="Make Camp"]'), null);
   assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), true);
-  for (const op of ["add", "sub", "mul", "div"]) {
-    assert.equal(await page.$eval('[data-act=up-op][data-op="' + op + '"]', (n) => n.disabled), false);
-  }
+  assert.equal(await page.$("[data-act=up-op]"), null);
+  assert.equal(await page.$eval("[data-act=up-ops]", (n) => n.disabled), false);
   await clickVisible(page, "[data-act=up-die]");
   await page.waitForSelector("[data-act=choose]");
   const picks = await page.$$("[data-act=choose]");
@@ -328,32 +327,58 @@ async function play(page) {
   assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), false);
   await clickVisible(page, "[data-act=up-body]");
 
-  for (const op of ["add", "sub", "mul", "div"]) {
-    await save(page, () => {
-      const saved = JSON.parse(localStorage.getItem("mk-spellblade-run"));
-      const temp = MK.createRun("base", "easy", () => 0);
-      temp.id = saved.id;
-      temp.historyFights = saved.historyFights;
-      temp.upgrades = saved.upgrades;
-      temp.hp = saved.hp;
-      temp.actionCubes = saved.actionCubes;
-      temp.ops = saved.ops;
-      temp.diceCount = 4;
-      temp.tier = "l2";
-      temp.middle = [];
-      temp.level2 = ["the-grey"];
-      temp.bossId = "cerulean-sorcerer";
-      temp.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
-      temp.fight.enemyDice = [4];
-      temp.fight.enemyBase = 4;
-      temp.fight.expr = [];
-      localStorage.setItem("mk-spellblade-run", JSON.stringify(temp));
-    });
-    await buildFour(page);
-    await clickVisible(page, "[data-act=solve]");
-    await page.waitForSelector('[data-act=up-op][data-op="' + op + '"]');
-    await clickVisible(page, '[data-act=up-op][data-op="' + op + '"]');
-  }
+  await save(page, () => {
+    const saved = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    const temp = MK.createRun("base", "easy", () => 0);
+    temp.id = saved.id;
+    temp.historyFights = saved.historyFights;
+    temp.upgrades = saved.upgrades;
+    temp.hp = saved.hp;
+    temp.actionCubes = saved.actionCubes;
+    temp.ops = saved.ops;
+    temp.diceCount = 4;
+    temp.tier = "l2";
+    temp.middle = [];
+    temp.level2 = ["the-grey"];
+    temp.bossId = "cerulean-sorcerer";
+    temp.fight.cardId = "the-grey";
+    temp.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
+    temp.fight.enemyDice = [4];
+    temp.fight.enemyBase = 4;
+    temp.fight.expr = [];
+    localStorage.setItem("mk-spellblade-run", JSON.stringify(temp));
+  });
+  await buildFour(page);
+  await clickVisible(page, "[data-act=solve]");
+  await page.waitForSelector("[data-act=up-ops]");
+  assert.match(await text(page), /右侧一次收下整列/);
+  assert.match(await text(page), /− \+1封锁/);
+  const beforeOps = await page.evaluate(() => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    return { hp: run.hp, cubes: run.actionCubes, add: run.ops.add.boxes.length, sub: run.ops.sub.boxes.length };
+  });
+  await clickVisible(page, "[data-act=up-ops]");
+  const afterOps = await page.evaluate(() => {
+    const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+    return {
+      hp: run.hp,
+      cubes: run.actionCubes,
+      add: run.ops.add.boxes.length,
+      sub: run.ops.sub.boxes.length,
+      mul: run.ops.mul.boxes.length,
+      div: run.ops.div.boxes.length,
+      subBlocked: run.ops.sub.boxes[0].inheritedBlock,
+      addBlocked: run.ops.add.boxes[0].inheritedBlock
+    };
+  });
+  assert.equal(afterOps.hp, beforeOps.hp);
+  assert.equal(afterOps.cubes, beforeOps.cubes);
+  assert.equal(afterOps.add, beforeOps.add + 1);
+  assert.equal(afterOps.sub, beforeOps.sub + 1);
+  assert.equal(afterOps.mul, beforeOps.add + 1);
+  assert.equal(afterOps.div, beforeOps.add + 1);
+  assert.equal(afterOps.subBlocked, true);
+  assert.equal(afterOps.addBlocked, false);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));

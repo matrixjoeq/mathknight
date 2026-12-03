@@ -105,7 +105,7 @@
     OPS.forEach(function (op) {
       var src = run.ops[op].boxes;
       var boxes = src.map(function (box) {
-        return { blocked: false, enchanted: !off && !!box.enchanted, dispelled: false, holdsExponent: false };
+        return { blocked: !!box.inheritedBlock, enchanted: !off && !!box.enchanted, dispelled: false, holdsExponent: false };
       });
       var spec = card.blocks[op];
       var rowEnchant = !off && card.enchanted.indexOf(op) >= 0;
@@ -973,6 +973,13 @@
     return { ok: true };
   }
 
+  function inheritedBox(card, op) {
+    var enchanted = !enchantOff(card) && card.enchanted.indexOf(op) >= 0;
+    var spec = card.blocks[op];
+    var blocked = !enchanted && !!(spec.arrow || spec.crosses > 0);
+    return { enchanted: enchanted, inheritedBlock: blocked };
+  }
+
   function chooseUpgrade(run, choice) {
     if (run.screen !== "upgrade") return { ok: false, error: "现在不是升级。" };
     var limits = Cards.LIMITS[run.version];
@@ -990,10 +997,16 @@
       if (!gained.length) return { ok: false, error: "没有可获得的升级。" };
       run.upgrades.push({ type: "body", gained: gained });
     } else if (choice.type === "op") {
-      if (OPS.indexOf(choice.op) < 0) return { ok: false, error: "没有这种运算。" };
-      if (run.ops[choice.op].boxes.length >= 7) return { ok: false, error: "这一行已经够长了。" };
-      run.ops[choice.op].boxes.unshift({ enchanted: false });
-      run.upgrades.push({ type: "op", op: choice.op });
+      return { ok: false, error: "右侧的运算要一起收下，不能只拿一种。" };
+    } else if (choice.type === "ops") {
+      var added = [];
+      OPS.forEach(function (op) {
+        if (run.ops[op].boxes.length >= 7) return;
+        run.ops[op].boxes.unshift(inheritedBox(card, op));
+        added.push(op);
+      });
+      if (!added.length) return { ok: false, error: "运算符格已经到上限。" };
+      run.upgrades.push({ type: "ops", ops: added });
     } else return { ok: false, error: "未知升级。" };
     run.resolution = null;
     proceed(run);

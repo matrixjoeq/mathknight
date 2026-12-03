@@ -177,8 +177,13 @@ test("the 4-heart first column stays open and keeps its exponent", () => {
   grown.middle = [];
   grown.level2 = [];
   grown.bossId = null;
-  assert.equal(MK.chooseUpgrade(grown, { type: "op", op: "add" }).ok, true);
+  assert.equal(MK.chooseUpgrade(grown, { type: "ops" }).ok, true);
   assert.equal(grown.ops.add.boxes[0].enchanted, false);
+  assert.equal(grown.ops.add.boxes[0].inheritedBlock, true);
+  assert.equal(grown.ops.sub.boxes[0].inheritedBlock, false);
+  assert.equal(grown.ops.mul.boxes[0].inheritedBlock, true);
+  assert.equal(grown.ops.div.boxes[0].enchanted, true);
+  assert.equal(grown.ops.div.boxes[0].inheritedBlock, false);
   assert.equal(grown.ops.add.boxes[grown.ops.add.boxes.length - 1].enchanted, true);
 });
 
@@ -453,9 +458,74 @@ test("body and operator upgrades follow the symbols on the card", () => {
   assert.equal(bothCap.actionCubes, 6);
   const op = newRun("silent-knight", { values: [1, 1, 2, 1], enemy: [4] });
   expectWin(op, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
-  MK.chooseUpgrade(op, { type: "op", op: "add" });
-  assert.equal(op.ops.add.boxes.length, 2);
-  assert.equal(op.ops.add.boxes[0].enchanted, false);
+  assert.equal(MK.chooseUpgrade(op, { type: "op", op: "add" }).error, "右侧的运算要一起收下，不能只拿一种。");
+  assert.equal(op.screen, "upgrade");
+  assert.equal(MK.chooseUpgrade(op, { type: "ops" }).ok, true);
+  Cards.OPS.forEach((name) => {
+    assert.equal(op.ops[name].boxes.length, 2, name);
+    assert.equal(op.ops[name].boxes[0].enchanted, false, name);
+    assert.equal(op.ops[name].boxes[0].inheritedBlock, false, name);
+  });
+});
+
+test("left rewards and right rewards are each taken as one set", () => {
+  const grey = newRun("the-grey", { values: [1, 1, 2, 1], enemy: [4], rolls: [face(4), face(1), face(1), face(2), face(1)] });
+  const hp = grey.hp;
+  const cubes = grey.actionCubes;
+  expectWin(grey, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  grey.tier = "l1";
+  grey.middle = ["silent-knight"];
+  grey.level2 = [];
+  grey.bossId = null;
+  const stop = stubRandom([face(2), face(1), face(1), face(2), face(1)]);
+  try { assert.equal(MK.chooseUpgrade(grey, { type: "ops" }).ok, true); }
+  finally { stop(); }
+  assert.equal(grey.hp, hp);
+  assert.equal(grey.actionCubes, cubes);
+  assert.equal(grey.fight.cardId, "silent-knight");
+  Cards.OPS.forEach((name) => assert.equal(grey.ops[name].boxes.length, 2, name));
+  assert.equal(grey.ops.sub.boxes[0].inheritedBlock, true);
+  assert.equal(grey.fight.rows.sub.boxes[0].blocked, true);
+  assert.equal(grey.fight.rows.sub.boxes[1].blocked, false);
+  ["add", "mul", "div"].forEach((name) => {
+    assert.equal(grey.fight.rows[name].boxes[0].blocked, false, name);
+    assert.equal(grey.ops[name].boxes[0].inheritedBlock, false, name);
+  });
+
+  const host = MK.createRun("base", "easy", () => 0);
+  host.screen = "upgrade";
+  host.resolution = { cardId: "troll-king", heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: host.hp };
+  host.fight = null;
+  host.tier = "l1";
+  host.middle = ["cockatrice"];
+  host.level2 = [];
+  host.bossId = null;
+  const beforeHp = host.hp;
+  const beforeCubes = host.actionCubes;
+  const stop2 = stubRandom([face(3), face(1), face(2), face(2), face(2)]);
+  try { assert.equal(MK.chooseUpgrade(host, { type: "ops" }).ok, true); }
+  finally { stop2(); }
+  assert.equal(host.hp, beforeHp);
+  assert.equal(host.actionCubes, beforeCubes);
+  assert.equal(host.fight.rows.add.boxes[0].blocked, true);
+  assert.equal(host.fight.rows.add.boxes[0].enchanted, false);
+  assert.equal(host.fight.rows.sub.boxes[0].blocked, false);
+  assert.equal(host.fight.rows.mul.boxes[0].blocked, true);
+  assert.equal(host.fight.rows.div.boxes[0].enchanted, true);
+  assert.equal(host.fight.rows.div.boxes[0].blocked, false);
+
+  const fallen = MK.createRun("spell", "easy", () => 0);
+  fallen.screen = "upgrade";
+  fallen.resolution = { cardId: "fallen-one", heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: fallen.hp };
+  fallen.fight = null;
+  fallen.tier = "l2";
+  fallen.middle = [];
+  fallen.level2 = [];
+  fallen.bossId = null;
+  assert.equal(MK.chooseUpgrade(fallen, { type: "ops" }).ok, true);
+  assert.equal(fallen.ops.mul.boxes[0].enchanted, false);
+  assert.equal(fallen.ops.sub.boxes[0].inheritedBlock, true);
+  assert.equal(fallen.ops.div.boxes[0].inheritedBlock, true);
 });
 
 test("whole numbers, brackets, below zero, and operator limits", () => {
@@ -1123,7 +1193,7 @@ test("level 1 offers one of two, level 2 keeps that order, and the boss is last"
     const up = MK.chooseUpgrade(run, upgrade);
     assert.equal(up.ok, true, (up.error || "") + " after " + fight.cardId);
   }
-  beat([1, 1, 2, 1], [4], ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"], { type: "op", op: "add" });
+  beat([1, 1, 2, 1], [4], ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"], { type: "ops" });
   assert.deepEqual(run.choice, ["the-grey", "clockwork-fiend"]);
   assert.equal(MK.selectChoice(run, "flameborn").ok, false);
   MK.selectChoice(run, "the-grey");
@@ -1131,7 +1201,7 @@ test("level 1 offers one of two, level 2 keeps that order, and the boss is last"
   assert.equal(run.fight.level, 1);
   assert.equal(run.fight.enemyDice.length, 1);
   assert.deepEqual(run.level2, ["clockwork-fiend"]);
-  beat([1, 1, 2, 1], [4], ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"], { type: "op", op: "add" });
+  beat([1, 1, 2, 1], [4], ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"], { type: "ops" });
   assert.deepEqual(run.choice, ["river-guard", "forest-titan"]);
   MK.selectChoice(run, "forest-titan");
   assert.deepEqual(run.level2, ["river-guard", "clockwork-fiend"]);
@@ -1155,7 +1225,7 @@ test("level 1 offers one of two, level 2 keeps that order, and the boss is last"
   beat([6, 5, 4], [2, 6], [0, "*", 1, "-", 2], { type: "body" });
   assert.equal(run.fight.cardId, "clockwork-fiend");
   assert.equal(run.fight.level, 2);
-  beat([6, 5, 4], [1, 5], [0, "+", 1, "+", 2], { type: "op", op: "add" });
+  beat([6, 5, 4], [1, 5], [0, "+", 1, "+", 2], { type: "ops" });
   assert.equal(run.fight.cardId, "cerulean-sorcerer");
   assert.equal(run.fight.level, 2);
   assert.equal(run.fight.enemyDice.length, 2);
