@@ -9,7 +9,6 @@
 
   var OPS = Cards.OPS;
   var OP_CHAR = Cards.OP_CHAR;
-  var OP_EXP = Cards.OP_EXP;
   var byId = Cards.byId;
 
   function die(random) {
@@ -39,10 +38,13 @@
     return boxes;
   }
 
-  function freshOps() {
+  function freshOps(player) {
     var ops = {};
     OPS.forEach(function (op) {
-      ops[op] = { exp: OP_EXP[op], boxes: cloneBoxes(1) };
+      ops[op] = {
+        exp: player.exp[op],
+        boxes: [{ enchanted: !!player.enchantedColumn }]
+      };
     });
     return ops;
   }
@@ -102,7 +104,9 @@
     var off = enchantOff(card);
     OPS.forEach(function (op) {
       var src = run.ops[op].boxes;
-      var boxes = src.map(function () { return { blocked: false, enchanted: false, dispelled: false, holdsExponent: false }; });
+      var boxes = src.map(function (box) {
+        return { blocked: false, enchanted: !off && !!box.enchanted, dispelled: false, holdsExponent: false };
+      });
       var spec = card.blocks[op];
       var rowEnchant = !off && card.enchanted.indexOf(op) >= 0;
       if (rowEnchant && boxes.length) boxes[boxes.length - 1].enchanted = true;
@@ -1056,6 +1060,7 @@
     if (version !== "base" && version !== "spell") throw new Error("unknown version");
     if (["easy", "hard", "random"].indexOf(difficulty) < 0) throw new Error("unknown difficulty");
     var deck = buildDeck(version, difficulty, random);
+    var player = Cards.playerFor(difficulty);
     var run = {
       v: 1,
       id: "r" + Date.now().toString(36) + Math.floor(random() * 1e6).toString(36),
@@ -1063,10 +1068,12 @@
       difficulty: difficulty,
       startedAt: Date.now(),
       screen: "fight",
-      hp: 3,
+      hp: player.hearts,
+      playerHearts: player.hearts,
+      playerFile: player.file,
       actionCubes: 3,
       diceCount: 4,
-      ops: freshOps(),
+      ops: freshOps(player),
       tier: "l1",
       middle: deck.middle,
       level2: [],
@@ -1091,6 +1098,10 @@
     var card = cardOf(fight.cardId);
     var lines = [];
     lines.push(card.hint);
+    var home = run.ops.add.boxes[run.ops.add.boxes.length - 1];
+    if (home && home.enchanted && !enchantOff(card)) {
+      lines.push("四心玩家牌的第一列是附魔格，红方块和指数锁定都会跳过它。");
+    }
     var blocks = [];
     OPS.forEach(function (op) {
       var spec = card.blocks[op];

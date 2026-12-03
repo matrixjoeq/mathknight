@@ -301,7 +301,7 @@
       chip("set-dif", "d", "easy", "简单 · 非精英", setup.difficulty) +
       chip("set-dif", "d", "hard", "困难 · 精英", setup.difficulty) +
       chip("set-dif", "d", "random", "随机 · 两面洗匀", setup.difficulty) +
-      '</div><p class="tiny">随机会把这一版的两面洗开，每一局顺序都不同。基础局没有法术，也没有扎营牌。法术刃使用扩展敌人、三道法术和扎营。</p>' +
+      '</div><p class="tiny">简单用三心玩家牌。困难和随机用四心玩家牌：第一列附魔，指数是 2、3、3、2。随机会把这一版的两面洗开。基础局没有法术，也没有扎营牌。法术刃使用扩展敌人、三道法术和扎营。</p>' +
       '<div class="actions"><button class="btn primary" data-act="start" type="button">开始</button>' +
       '<button class="btn" data-act="hist" type="button">战史</button></div></section></main>';
   }
@@ -463,7 +463,10 @@
 
   function topStats() {
     var elapsed = dur(Date.now() - run.startedAt);
-    return '<div class="topbar"><span class="stat">' + esc(VER[run.version]) + " · " + esc(DIF[run.difficulty]) + "</span>" +
+    var hearts = run.playerHearts || 3;
+    var file = run.playerFile || "page-01-card-01.png";
+    return '<div class="topbar"><img class="player-card" alt="' + hearts + ' 心玩家" src="assets/cards/' + file + '">' +
+      '<span class="stat">' + esc(VER[run.version]) + " · " + esc(DIF[run.difficulty]) + "</span>" +
       "<span class=\"stat\">生命 <b>" + run.hp + "</b></span>" +
       "<span class=\"stat\">行动 <b>" + run.actionCubes + "</b></span>" +
       "<span class=\"stat\">骰子 <b>" + run.diceCount + "</b></span>" +

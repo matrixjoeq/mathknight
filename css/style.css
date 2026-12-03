@@ -94,6 +94,14 @@ img { max-width: 100%; display: block; }
   margin-bottom: 12px;
   font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
 }
+.player-card {
+  width: 78px;
+  height: 56px;
+  object-fit: cover;
+  object-position: left center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
 .stat { color: var(--dim); }
 .stat b { color: var(--ink); }
 

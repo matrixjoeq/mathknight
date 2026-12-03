@@ -445,13 +445,32 @@
   var byId = {};
   CARDS.forEach(function (c) { byId[c.id] = c; });
 
+  var PLAYERS = {
+    easy: {
+      hearts: 3,
+      file: "page-01-card-01.png",
+      exp: { add: 2, sub: 2, mul: 3, div: 4 },
+      enchantedColumn: false
+    },
+    hard: {
+      hearts: 4,
+      file: "page-02-card-03.png",
+      exp: { add: 2, sub: 3, mul: 3, div: 2 },
+      enchantedColumn: true
+    }
+  };
+
   return {
     CARDS: CARDS,
     byId: byId,
     OPS: ["add", "sub", "mul", "div"],
     OP_CHAR: { add: "+", sub: "-", mul: "*", div: "/" },
     OP_LABEL: { add: "+", sub: "−", mul: "×", div: "÷" },
-    OP_EXP: { add: 2, sub: 2, mul: 3, div: 4 },
+    OP_EXP: PLAYERS.easy.exp,
+    PLAYERS: PLAYERS,
+    playerFor: function (difficulty) {
+      return difficulty === "easy" ? PLAYERS.easy : PLAYERS.hard;
+    },
     LIMITS: { base: { dice: 7, cubes: 6 }, spell: { dice: 8, cubes: 7 } }
   };
 });

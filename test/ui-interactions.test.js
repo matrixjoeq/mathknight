@@ -144,6 +144,10 @@ async function play(page) {
   await clickVisible(page, '[data-act=start]');
   await page.waitForSelector(".qmark");
   await fits(page);
+  assert.equal(await page.$eval(".player-card", (n) => n.alt), "3 心玩家");
+  assert.match(await page.$eval(".player-card", (n) => n.getAttribute("src")), /page-01-card-01\.png/);
+  assert.deepEqual(await page.$$eval(".op-board .mark", (nodes) => nodes.map((n) => n.textContent.trim())), ["2", "2", "3", "4"]);
+  assert.equal(await page.$$eval(".box.enchanted", (nodes) => nodes.length), 0);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
@@ -425,6 +429,17 @@ async function play(page) {
   await clickVisible(page, "[data-act=hist]");
   assert.match(await text(page), /失败/);
   assert.match(await text(page), /放弃/);
+  await fits(page);
+  await clickVisible(page, "[data-act=back]");
+  await clickVisible(page, "[data-act=title]");
+  await clickVisible(page, '[data-act=set-dif][data-d=random]');
+  await clickVisible(page, "[data-act=start]");
+  await page.waitForSelector(".player-card");
+  assert.equal(await page.$eval(".player-card", (n) => n.alt), "4 心玩家");
+  assert.match(await page.$eval(".player-card", (n) => n.getAttribute("src")), /page-02-card-03\.png/);
+  assert.match(await text(page), /生命 4/);
+  assert.deepEqual(await page.$$eval(".op-board .mark", (nodes) => nodes.map((n) => n.textContent.trim())), ["2", "3", "3", "2"]);
+  assert.equal(await page.$$eval(".box.enchanted", (nodes) => nodes.length), 4);
   await fits(page);
 }
 

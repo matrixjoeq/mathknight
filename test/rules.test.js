@@ -50,7 +50,7 @@ function beginAgainst(run, cardId, level, rolls) {
 function newRun(id, opts) {
   opts = opts || {};
   const card = MK.cardOf(id);
-  const run = MK.createRun(card.version, "easy", () => 0);
+  const run = MK.createRun(card.version, opts.difficulty || "easy", () => 0);
   if (opts.hp != null) run.hp = opts.hp;
   if (opts.cubes != null) run.actionCubes = opts.cubes;
   if (opts.dice != null) run.diceCount = opts.dice;
@@ -121,21 +121,63 @@ function withCard(id, mutate, fn) {
   }
 }
 
-test("single player starts from the 3-heart card", () => {
-  const run = MK.createRun("base", "easy", () => 0);
-  assert.equal(run.hp, 3);
-  assert.equal(run.actionCubes, 3);
-  assert.equal(run.diceCount, 4);
-  assert.equal(run.ops.add.exp, 2);
-  assert.equal(run.ops.sub.exp, 2);
-  assert.equal(run.ops.mul.exp, 3);
-  assert.equal(run.ops.div.exp, 4);
-  assert.equal(run.player2, undefined);
-  assert.equal(Object.hasOwn(run, "seed"), false);
-  const spell = MK.createRun("spell", "easy", () => 0);
-  assert.equal(spell.hp, 3);
-  assert.equal(spell.actionCubes, 3);
-  assert.equal(spell.diceCount, 4);
+test("easy uses the 3-heart card; hard and random use the 4-heart card", () => {
+  function expectPlayer(run, kind) {
+    var player = Cards.playerFor(kind === "easy" ? "easy" : "hard");
+    assert.equal(run.hp, player.hearts);
+    assert.equal(run.playerHearts, player.hearts);
+    assert.equal(run.playerFile, player.file);
+    assert.equal(run.actionCubes, 3);
+    assert.equal(run.diceCount, 4);
+    assert.equal(run.player2, undefined);
+    Cards.OPS.forEach(function (op) {
+      assert.equal(run.ops[op].exp, player.exp[op], run.difficulty + " " + op);
+      assert.equal(run.ops[op].boxes[0].enchanted, player.enchantedColumn);
+      assert.equal(run.fight.rows[op].boxes[0].enchanted, player.enchantedColumn);
+    });
+  }
+  ["base", "spell"].forEach(function (version) {
+    expectPlayer(MK.createRun(version, "easy", () => 0), "easy");
+    expectPlayer(MK.createRun(version, "hard", () => 0), "hard");
+    expectPlayer(MK.createRun(version, "random", () => 0), "hard");
+  });
+  const easy = MK.createRun("base", "easy", () => 0);
+  assert.equal(easy.playerFile, "page-01-card-01.png");
+  assert.equal(Object.hasOwn(easy, "seed"), false);
+  const hard = MK.createRun("spell", "random", () => 0);
+  assert.equal(hard.playerFile, "page-02-card-03.png");
+  assert.equal(hard.ops.sub.exp, 3);
+  assert.equal(hard.ops.div.exp, 2);
+});
+
+test("the 4-heart first column stays open and keeps its exponent", () => {
+  const crossed = newRun("clockwork-fiend", { difficulty: "hard", grant: { mul: 2 }, rolls: [face(1), face(3), face(1), face(5)] });
+  const mul = crossed.fight.rows.mul.boxes;
+  assert.deepEqual(mul.map((b) => b.enchanted), [false, false, true]);
+  assert.deepEqual(mul.map((b) => b.blocked), [true, true, false]);
+  const arrow = newRun("uruk", { difficulty: "hard", grant: { add: 1 } });
+  const add = arrow.fight.rows.add.boxes;
+  assert.deepEqual(add.map((b) => b.enchanted), [false, true]);
+  assert.deepEqual(add.map((b) => b.blocked), [true, false]);
+  const fallen = newRun("fallen-one", { difficulty: "hard" });
+  Cards.OPS.forEach((op) => assert.equal(fallen.fight.rows[op].boxes[0].enchanted, false, op));
+  assert.equal(fallen.fight.rows.sub.boxes[0].blocked, true);
+  assert.equal(fallen.fight.rows.div.boxes[0].blocked, true);
+  const powered = newRun("forgotten-duellist", { difficulty: "hard", values: [2, 2, 2, 2], enemy: [2] });
+  assert.equal(powered.ops.div.exp, 2);
+  assert.equal(MK.setExponent(powered, powered.fight.dice[0].id, "div").ok, true);
+  expectWin(powered, [0, "/", 1, "+", 2, "-", 3]);
+  const grown = MK.createRun("base", "hard", () => 0);
+  grown.screen = "upgrade";
+  grown.resolution = { cardId: "troll-king", heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: grown.hp };
+  grown.fight = null;
+  grown.tier = "l2";
+  grown.middle = [];
+  grown.level2 = [];
+  grown.bossId = null;
+  assert.equal(MK.chooseUpgrade(grown, { type: "op", op: "add" }).ok, true);
+  assert.equal(grown.ops.add.boxes[0].enchanted, false);
+  assert.equal(grown.ops.add.boxes[grown.ops.add.boxes.length - 1].enchanted, true);
 });
 
 test("Make Camp only changes the Spellblade upgrade pool", () => {
