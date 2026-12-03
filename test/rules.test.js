@@ -661,6 +661,20 @@ test("war worm is solved only by dispelling and using a blocked operator", () =>
   MK.dispel(poor, "sub", 0);
   expectFail(poor, [0, "*", 1, "+", 2, "-", 3], "行动方块不够。");
   expectWin(run, [0, "*", 1, "+", 2, "-", 3]);
+  ["hard", "random"].forEach((difficulty) => {
+    const open = newRun("war-worm", { difficulty: difficulty, cubes: 4, values: [2, 2, 2, 2], enemy: [4] });
+    assert.equal(open.playerFile, "page-02-card-03.png");
+    assert.equal(open.fight.rows.sub.boxes[0].enchanted, true);
+    assert.equal(open.fight.rows.sub.boxes[0].blocked, false);
+    expectFail(open, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+    const upgraded = newRun("war-worm", { difficulty: difficulty, cubes: 4, grant: { sub: 1 }, values: [2, 2, 2, 2], enemy: [4] });
+    assert.equal(upgraded.fight.rows.sub.boxes[0].blocked, true);
+    assert.equal(upgraded.fight.rows.sub.boxes[1].enchanted, true);
+    assert.equal(upgraded.fight.rows.sub.boxes[1].blocked, false);
+    expectFail(upgraded, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+    assert.equal(MK.dispel(upgraded, "sub", 0).ok, true);
+    expectWin(upgraded, [0, "*", 1, "+", 2, "-", 3]);
+  });
   const undo = newRun("war-worm", { values: [2, 2, 2, 2], enemy: [4] });
   MK.dispel(undo, "sub", 0);
   assert.equal(undo.fight.rows.sub.boxes[0].dispelled, true);
@@ -797,8 +811,13 @@ test("forgotten duellist chains each result into the next equation", () => {
     { t: "num", value: 5, dieId: run.fight.dice[3].id }
   ];
   assert.equal(MK.commitStep(run).error, "这一步必须以刚才的结果开头。");
-  MK.clearExpr(run);
-  assert.equal(run.fight.expr[0].carry, true);
+  const before = run.hp;
+  assert.equal(MK.clearExpr(run).ok, true);
+  assert.equal(run.fight.steps.length, 0);
+  assert.equal(run.fight.expr.length, 0);
+  assert.equal(run.hp, before);
+  lay(run, [0, "+", 1]);
+  assert.equal(MK.commitStep(run).value, 5);
   assert.equal(MK.removeAt(run, 0).error, "链式结果要留在这一步的开头。");
   lay(run, ["*", 2]);
   assert.equal(MK.commitStep(run).value, 15);
@@ -806,6 +825,25 @@ test("forgotten duellist chains each result into the next equation", () => {
   const res = MK.commitSolve(run);
   assert.equal(res.ok, true, res.error);
   assert.equal(res.win, true);
+  assert.equal(run.hp, before);
+  const restarted = newRun("forgotten-duellist", { difficulty: "hard", values: [2, 3, 3, 5], enemy: [3] });
+  const hp = restarted.hp;
+  assert.equal(MK.setExponent(restarted, restarted.fight.dice[0].id, "add").ok, true);
+  lay(restarted, [0, "+", 1]);
+  assert.equal(MK.commitStep(restarted).value, 7);
+  assert.equal(MK.clearExpr(restarted).ok, true);
+  assert.equal(restarted.fight.steps.length, 0);
+  assert.equal(restarted.fight.expr.length, 0);
+  assert.deepEqual(restarted.fight.exponents, {});
+  assert.equal(restarted.hp, hp);
+  lay(restarted, [0, "+", 1]);
+  assert.equal(MK.commitStep(restarted).value, 5);
+  assert.equal(MK.removeAt(restarted, 0).error, "链式结果要留在这一步的开头。");
+  lay(restarted, ["*", 2]);
+  assert.equal(MK.commitStep(restarted).value, 15);
+  lay(restarted, ["/", 3]);
+  assert.equal(MK.commitSolve(restarted).win, true);
+  assert.equal(restarted.hp, hp);
 });
 
 test("magic mirror starts from the enemy number and ends on the traded die", () => {
@@ -824,6 +862,15 @@ test("magic mirror starts from the enemy number and ends on the traded die", () 
   assert.equal(MK.chainStartOf(linked.fight, MK.cardOf("magic-mirror")), 6);
   assert.equal(linked.fight.expr[0].value, 6);
   assert.equal(MK.goalOf(linked.fight, MK.cardOf("magic-mirror")), 4);
+  lay(linked, ["/", 0]);
+  assert.equal(MK.commitStep(linked).ok, true);
+  const linkedHp = linked.hp;
+  assert.equal(MK.clearExpr(linked).ok, true);
+  assert.equal(linked.fight.steps.length, 0);
+  assert.equal(linked.fight.expr.length, 1);
+  assert.equal(linked.fight.expr[0].carry, true);
+  assert.equal(linked.fight.expr[0].value, 6);
+  assert.equal(linked.hp, linkedHp);
 });
 
 test("shifter adds the dice, keeps dark link only until a reroll", () => {

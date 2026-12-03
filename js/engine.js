@@ -401,14 +401,12 @@
   function clearExpr(run) {
     var fight = run.fight;
     var card = cardOf(fight.cardId);
+    /* Reset the whole attempt, including a committed chain step.
+       Leaving that step in place keeps an exponent stamp after its slot is cleared. */
     fight.exponents = {};
+    fight.steps = [];
     markExponent(fight);
     blankExpr(fight, card);
-    if (fight.steps.length && (card.condition === "chain" || card.condition === "mirror")) {
-      var last = fight.steps[fight.steps.length - 1].value;
-      fight.expr = [{ t: "num", value: last, carry: true }];
-      fight.caret = 1;
-    }
     return { ok: true };
   }
 
@@ -576,15 +574,22 @@
     return n;
   }
 
-  function rowHadBlock(fight, op) {
-    var card = cardOf(fight.cardId);
-    var spec = card.blocks[op];
-    if (spec.arrow || spec.crosses > 0) return true;
-    /* Nice cubes are extra blocks already on boxes. */
-    for (var i = 0; i < fight.rows[op].boxes.length; i++) {
-      if (fight.rows[op].boxes[i].blocked) return true;
+  /* Action cubes sit left to right, skipping boxes that are still blocked
+     and skipping a row an exponent has locked, except its enchanted boxes.
+     A use counts toward War Worm only when it lands on a box that was blocked. */
+  function usesOfBlockedBoxes(fight, op, uses) {
+    var boxes = fight.rows[op].boxes;
+    var usedExp = !!fight.exponents[op];
+    var hit = 0;
+    var left = uses;
+    for (var i = 0; i < boxes.length && left > 0; i++) {
+      var b = boxes[i];
+      if (b.blocked && !b.dispelled) continue;
+      if (!b.enchanted && (b.holdsExponent || usedExp)) continue;
+      if (b.blocked) hit++;
+      left--;
     }
-    return false;
+    return hit;
   }
 
   function evalTokens(tokens) {
@@ -794,7 +799,7 @@
     if (card.condition === "must-blocked") {
       var usedBlocked = false;
       OPS.forEach(function (op) {
-        if (ops[op] > 0 && rowHadBlock(fight, op)) usedBlocked = true;
+        if (usesOfBlockedBoxes(fight, op, ops[op]) > 0) usedBlocked = true;
       });
       if (!usedBlocked) return { ok: false, error: "必须使用至少一个原本被封锁的运算符。" };
     }
