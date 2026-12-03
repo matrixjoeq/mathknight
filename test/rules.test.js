@@ -6,6 +6,8 @@
    (Leaf Piercer rerolls your dice only; The Pale is one die per HP, repeatable). */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
 const MK = require("../js/engine.js");
 const Cards = require("../js/cards.js");
 
@@ -685,6 +687,55 @@ test("war worm is solved only by dispelling and using a blocked operator", () =>
   assert.equal(MK.dispel(open, "add", 0).error, "这一格没有可驱散的红方块。");
 });
 
+test("war worm counts a cube only on a box that was blocked and then dispelled", () => {
+  ["hard", "random"].forEach((difficulty) => {
+    const open = newRun("war-worm", { difficulty: difficulty, cubes: 4, values: [2, 2, 2, 2], enemy: [4] });
+    const box = open.fight.rows.sub.boxes;
+    assert.equal(open.playerHearts, 4, difficulty);
+    assert.equal(open.playerFile, "page-02-card-03.png", difficulty);
+    assert.equal(box.length, 1);
+    assert.equal(box[0].enchanted, true, difficulty);
+    assert.equal(box[0].blocked, false, difficulty);
+    expectFail(open, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+
+    const upgraded = newRun("war-worm", {
+      difficulty: difficulty,
+      cubes: 4,
+      grant: { sub: 1 },
+      values: [2, 2, 2, 2],
+      enemy: [4]
+    });
+    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.enchanted), [false, true]);
+    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.blocked), [true, false]);
+    const missed = newRun("war-worm", {
+      difficulty: difficulty,
+      cubes: 4,
+      grant: { sub: 1 },
+      values: [2, 2, 2, 2],
+      enemy: [4]
+    });
+    expectFail(missed, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+    assert.equal(MK.dispel(upgraded, "sub", 0).ok, true);
+    expectWin(upgraded, [0, "*", 1, "+", 2, "-", 3]);
+  });
+
+  const easy = newRun("war-worm", { cubes: 4, values: [2, 2, 2, 2], enemy: [4] });
+  assert.equal(easy.playerHearts, 3);
+  assert.equal(easy.playerFile, "page-01-card-01.png");
+  assert.equal(easy.fight.rows.sub.boxes[0].enchanted, false);
+  assert.equal(easy.fight.rows.sub.boxes[0].blocked, true);
+
+  const skipped = newRun("war-worm", { cubes: 4, grant: { sub: 1 }, values: [2, 2, 2, 2], enemy: [4] });
+  assert.deepEqual(skipped.fight.rows.sub.boxes.map((b) => b.blocked), [true, true]);
+  skipped.fight.rows.sub.boxes[0].blocked = false;
+  assert.equal(MK.dispel(skipped, "sub", 1).ok, true);
+  expectFail(skipped, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+  const landed = newRun("war-worm", { cubes: 4, grant: { sub: 1 }, values: [2, 2, 2, 2], enemy: [4] });
+  landed.fight.rows.sub.boxes[0].blocked = false;
+  assert.equal(MK.dispel(landed, "sub", 1).ok, true);
+  expectWin(landed, [0, "*", 1, "-", "(", 2, "-", 3, ")"]);
+});
+
 test("root bind, barrier dispel cost, and dark link", () => {
   const run = newRun("cockatrice", { values: [4, 3, 2, 1], enemy: [7] });
   assert.equal(MK.rootBind(run, [run.fight.dice[1].id, run.fight.dice[2].id]).error, "32 不是完全平方数。");
@@ -844,6 +895,57 @@ test("forgotten duellist chains each result into the next equation", () => {
   lay(restarted, ["/", 3]);
   assert.equal(MK.commitSolve(restarted).win, true);
   assert.equal(restarted.hp, hp);
+});
+
+test("clear drops chain steps and the exponent and does not spend life", () => {
+  const run = newRun("forgotten-duellist", { difficulty: "hard", values: [2, 3, 3, 5], enemy: [3] });
+  const hp = run.hp;
+  const cubes = run.actionCubes;
+  assert.equal(run.playerHearts, 4);
+  assert.equal(run.ops.add.exp, 2);
+  lay(run, [0, "+", 1]);
+  assert.equal(MK.setExponent(run, run.fight.dice[0].id, "add").ok, true);
+  const stepped = MK.commitStep(run);
+  assert.equal(stepped.ok, true, stepped.error);
+  assert.equal(stepped.value, 7);
+  assert.equal(run.fight.steps[0].tokens[0].exp, 2);
+  assert.equal(MK.clearExpr(run).ok, true);
+  assert.equal(run.hp, hp);
+  assert.equal(run.actionCubes, cubes);
+  assert.equal(run.fight.steps.length, 0);
+  assert.deepEqual(run.fight.exponents, {});
+  assert.equal(run.fight.expr.length, 0);
+  assert.equal(run.fight.rows.add.boxes.some((b) => b.holdsExponent), false);
+  lay(run, [0, "+", 1]);
+  assert.equal(MK.commitStep(run).value, 5);
+  lay(run, ["*", 2]);
+  assert.equal(MK.commitStep(run).value, 15);
+  lay(run, ["/", 3]);
+  const again = MK.commitSolve(run);
+  assert.equal(again.ok, true, again.error);
+  assert.equal(again.win, true);
+
+  const mirror = newRun("magic-mirror", { values: [2, 2, 2, 4], enemy: [8] });
+  const before = mirror.hp;
+  assert.equal(MK.pickMirror(mirror, mirror.fight.dice[3].id).ok, true);
+  assert.equal(MK.darkLink(mirror, mirror.fight.dice[0].id).ok, true);
+  assert.equal(mirror.hp, before - 1);
+  assert.equal(mirror.fight.expr[0].value, 6);
+  lay(mirror, ["/", 0]);
+  assert.equal(MK.commitStep(mirror).value, 3);
+  assert.equal(MK.setExponent(mirror, mirror.fight.dice[1].id, "mul").ok, true);
+  assert.equal(mirror.fight.steps[0].tokens.some((t) => t.exp), false);
+  assert.ok(mirror.fight.exponents.mul);
+  assert.equal(MK.clearExpr(mirror).ok, true);
+  assert.equal(mirror.hp, before - 1);
+  assert.equal(mirror.actionCubes, 3);
+  assert.equal(mirror.fight.steps.length, 0);
+  assert.deepEqual(mirror.fight.exponents, {});
+  assert.equal(mirror.fight.expr.length, 1);
+  assert.equal(mirror.fight.expr[0].carry, true);
+  assert.equal(mirror.fight.expr[0].value, 6);
+  assert.equal(mirror.fight.expr[0].exp, undefined);
+  assert.equal(mirror.fight.rows.mul.boxes.some((b) => b.holdsExponent), false);
 });
 
 test("magic mirror starts from the enemy number and ends on the traded die", () => {
@@ -1100,4 +1202,19 @@ test("abandon and loss are recorded, and an open run round-trips without a seed"
 test("every named enemy is covered by a behavior test", () => {
   const missing = Cards.CARDS.filter((c) => !covered.has(c.id)).map((c) => c.id);
   assert.deepEqual(missing, []);
+});
+
+test("a push to main runs the full regression before it can publish", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
+  const hook = fs.readFileSync(path.join(__dirname, "../.githooks/pre-push"), "utf8");
+  assert.match(pkg.scripts.test, /test\/rules\.test\.js/);
+  assert.match(pkg.scripts.test, /test\/browser-rules\.test\.js/);
+  assert.match(pkg.scripts.test, /test\/ui-interactions\.test\.js/);
+  assert.match(pkg.scripts.prepare, /core\.hooksPath/);
+  assert.match(pkg.scripts.prepare, /\.githooks/);
+  assert.match(hook, /npm test/);
+  assert.match(hook, /refs\/heads\/main/);
+  assert.match(hook, /matrixjoeq\/mathknight/);
+  assert.doesNotMatch(hook, /npm test\s*\|\|/);
+  assert.doesNotMatch(hook, /--no-verify/);
 });

@@ -36,13 +36,33 @@ async function fits(page) {
   assert.ok(box.sw <= box.cw + 1, "page is wider than the viewport (" + box.sw + " > " + box.cw + ")");
 }
 
+async function reveal(page, handle) {
+  await page.waitForFunction(() => [...document.images].every((img) => img.complete && img.naturalWidth > 0));
+  await handle.evaluate((el) => {
+    function place() {
+      el.scrollIntoView({ block: "center", inline: "nearest" });
+      const rect = el.getBoundingClientRect();
+      const top = window.scrollY + rect.top - Math.max(12, (window.innerHeight - rect.height) / 2);
+      window.scrollTo(0, Math.max(0, top));
+    }
+    place();
+    return new Promise((resolve) => requestAnimationFrame(() => {
+      place();
+      resolve();
+    }));
+  });
+}
+
 async function clickVisible(page, selector) {
   const handle = await page.waitForSelector(selector, { visible: true, timeout: 8000 });
-  await handle.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await reveal(page, handle);
   const box = await handle.boundingBox();
   const vp = page.viewport();
   assert.ok(box && box.width >= 8 && box.height >= 8, selector + " is not visible");
-  assert.ok(box.x >= -1 && box.y >= -1 && box.x + 8 <= vp.width && box.y + 8 <= vp.height, selector + " is outside the viewport");
+  assert.ok(
+    box.x >= -1 && box.y >= -1 && box.x + 8 <= vp.width && box.y + 8 <= vp.height,
+    selector + " is outside the viewport"
+  );
   const covered = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     const r = el.getBoundingClientRect();
@@ -57,12 +77,12 @@ async function clickVisible(page, selector) {
 }
 
 async function drag(page, from, to) {
-  await from.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await reveal(page, from);
   const a = await from.boundingBox();
   assert.ok(a && a.y >= 0 && a.y < page.viewport().height, "drag source is off screen");
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
-  await to.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await reveal(page, to);
   const b = await to.boundingBox();
   assert.ok(b && b.y >= 0 && b.y < page.viewport().height, "drop target is off screen");
   await page.mouse.move(b.x + Math.min(Math.max(b.width / 2, 12), b.width - 8), b.y + Math.min(b.height / 2, 28), { steps: 18 });
@@ -77,6 +97,61 @@ async function dropDie(page, index, selector) {
 
 async function text(page) {
   return page.evaluate(() => document.body.innerText);
+}
+
+/* Glyph heights on the 1039×750 player cards: hearts, the tall operators, exponent digits, cubes. */
+const PLAYER_GLYPHS = { heart: 68, operator: 95, exponent: 40, cube: 104 };
+
+async function assertPlayerCardReadable(page) {
+  await page.waitForFunction(() => {
+    const img = document.querySelector(".player-card");
+    return img && img.complete && img.naturalWidth > 0;
+  });
+  const info = await page.$eval(".player-card", (img) => {
+    const box = img.getBoundingClientRect();
+    const fit = getComputedStyle(img).objectFit;
+    return {
+      w: box.width,
+      h: box.height,
+      nw: img.naturalWidth,
+      nh: img.naturalHeight,
+      fit: fit,
+      vw: window.innerWidth
+    };
+  });
+  const scale = info.w / info.nw;
+  assert.equal(info.fit, "contain");
+  assert.ok(Math.abs(info.w / info.h - info.nw / info.nh) < 0.03, "player card is cropped");
+  assert.ok(PLAYER_GLYPHS.heart * scale >= 20, "hearts are not readable (" + (PLAYER_GLYPHS.heart * scale).toFixed(1) + "px)");
+  assert.ok(PLAYER_GLYPHS.operator * scale >= 28, "operators are not readable");
+  assert.ok(PLAYER_GLYPHS.exponent * scale >= 12, "exponents are not readable (" + (PLAYER_GLYPHS.exponent * scale).toFixed(1) + "px)");
+  assert.ok(PLAYER_GLYPHS.cube * scale >= 30, "cubes are not readable");
+  if (info.vw >= 700) assert.ok(info.w >= 500, "player card stays small on a wide screen (" + info.w + "px)");
+  else assert.ok(info.w >= 320, "player card stays small on a phone (" + info.w + "px)");
+}
+
+async function assertHintOutsideCard(page) {
+  await page.waitForFunction(() => {
+    const art = document.querySelector("img.art");
+    const mark = document.querySelector(".qmark");
+    return art && mark && art.complete && art.naturalWidth > 0;
+  });
+  const box = await page.evaluate(() => {
+    const art = document.querySelector("img.art").getBoundingClientRect();
+    const mark = document.querySelector(".qmark").getBoundingClientRect();
+    return {
+      art: { left: art.left, top: art.top, right: art.right, bottom: art.bottom },
+      q: { left: mark.left, top: mark.top, right: mark.right, bottom: mark.bottom, width: mark.width, height: mark.height }
+    };
+  });
+  const overlaps = box.q.left < box.art.right - 0.5 && box.q.right > box.art.left + 0.5
+    && box.q.top < box.art.bottom - 0.5 && box.q.bottom > box.art.top + 0.5;
+  assert.equal(overlaps, false, "hint covers rewards, hearts, operators, dice, blocks, or enchanted boxes");
+  assert.ok(box.q.width <= 40 && box.q.height <= 40, "hint button was not made smaller");
+  assert.ok(box.q.width >= 30 && box.q.height >= 30, "hint button is too small to use");
+  assert.ok(box.q.bottom <= box.art.top + 0.5, "hint is not outside the card");
+  assert.ok(box.art.top - box.q.bottom <= 12, "hint is not in the card's corner");
+  assert.ok(Math.abs(box.q.right - box.art.right) <= 2, "hint is not in the top-right corner");
 }
 
 async function save(page, fn, ...args) {
@@ -148,6 +223,8 @@ async function play(page) {
   assert.match(await page.$eval(".player-card", (n) => n.getAttribute("src")), /page-01-card-01\.png/);
   assert.deepEqual(await page.$$eval(".op-board .mark", (nodes) => nodes.map((n) => n.textContent.trim())), ["2", "2", "3", "4"]);
   assert.equal(await page.$$eval(".box.enchanted", (nodes) => nodes.length), 0);
+  await assertPlayerCardReadable(page);
+  await assertHintOutsideCard(page);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
@@ -165,6 +242,7 @@ async function play(page) {
     localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
   });
   await page.waitForSelector(".qmark");
+  await assertHintOutsideCard(page);
 
   await clickVisible(page, ".qmark");
   assert.match(await page.$eval(".modal", (n) => n.textContent), /NO EXPONENTS ALLOWED/);
@@ -368,6 +446,8 @@ async function play(page) {
   await clickVisible(page, "[data-act=start]");
   await page.waitForSelector("[data-drop=root]");
   await fits(page);
+  await assertPlayerCardReadable(page);
+  await assertHintOutsideCard(page);
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
     run.fight.enemyDice = [5];
@@ -440,6 +520,8 @@ async function play(page) {
   assert.match(await text(page), /生命 4/);
   assert.deepEqual(await page.$$eval(".op-board .mark", (nodes) => nodes.map((n) => n.textContent.trim())), ["2", "3", "3", "2"]);
   assert.equal(await page.$$eval(".box.enchanted", (nodes) => nodes.length), 4);
+  await assertPlayerCardReadable(page);
+  await assertHintOutsideCard(page);
   await fits(page);
 }
 

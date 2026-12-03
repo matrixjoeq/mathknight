@@ -1,9 +1,11 @@
 {
   "private": true,
   "scripts": {
-    "test": "node --test --test-concurrency=1 test/rules.test.js",
+    "test": "node --test --test-concurrency=1 test/rules.test.js test/browser-rules.test.js test/ui-interactions.test.js",
+    "test:rules": "node --test --test-concurrency=1 test/rules.test.js",
     "test:browser": "node --test --test-concurrency=1 test/browser-rules.test.js",
-    "test:ui": "node --test --test-concurrency=1 test/ui-interactions.test.js"
+    "test:ui": "node --test --test-concurrency=1 test/ui-interactions.test.js",
+    "prepare": "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "puppeteer-core": "^24.15.0"

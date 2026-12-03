@@ -95,11 +95,13 @@ img { max-width: 100%; display: block; }
   font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
 }
 .player-card {
-  width: 78px;
-  height: 56px;
-  object-fit: cover;
-  object-position: left center;
-  border-radius: 8px;
+  flex: 0 0 100%;
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  min-width: 0;
+  object-fit: contain;
+  border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 .stat { color: var(--dim); }
@@ -110,25 +112,33 @@ img { max-width: 100%; display: block; }
   .layout { grid-template-columns: minmax(260px, 420px) minmax(0, 1fr); align-items: start; }
 }
 
-.card-wrap { position: relative; }
+.card-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+  gap: 6px;
+}
 .card-wrap img.art {
+  grid-row: 2;
   width: 100%;
+  justify-self: stretch;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: var(--shadow);
 }
 .qmark {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  width: 48px;
-  height: 48px;
+  grid-row: 1;
+  position: static;
+  justify-self: end;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 0;
   background: var(--gold);
   color: #24180b;
   font-weight: 700;
-  font-size: 1.4rem;
+  font-size: 1.15rem;
+  line-height: 1;
 }
 .target {
   margin-top: 12px;

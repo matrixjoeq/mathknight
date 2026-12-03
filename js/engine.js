@@ -561,35 +561,35 @@
     return { ok: true };
   }
 
+  function boxAcceptsCube(box, usedExp) {
+    if (box.blocked && !box.dispelled) return false;
+    if (box.enchanted) return true;
+    if (box.holdsExponent) return false;
+    if (usedExp) return false;
+    return true;
+  }
+
   function usableBoxes(fight, op, card) {
     var usedExp = !!fight.exponents[op];
     var n = 0;
     fight.rows[op].boxes.forEach(function (b) {
-      if (b.blocked && !b.dispelled) return;
-      if (b.enchanted) { n++; return; }
-      if (b.holdsExponent) return;
-      if (usedExp) return;
-      n++;
+      if (boxAcceptsCube(b, usedExp)) n++;
     });
     return n;
   }
 
-  /* Action cubes sit left to right, skipping boxes that are still blocked
-     and skipping a row an exponent has locked, except its enchanted boxes.
-     A use counts toward War Worm only when it lands on a box that was blocked. */
-  function usesOfBlockedBoxes(fight, op, uses) {
-    var boxes = fight.rows[op].boxes;
+  /* Yellow cubes fill open boxes from the left, skipping boxes that are still blocked. */
+  function cubeLandsOnDispelledBlock(fight, op, count) {
+    if (count <= 0) return false;
     var usedExp = !!fight.exponents[op];
-    var hit = 0;
-    var left = uses;
+    var left = count;
+    var boxes = fight.rows[op].boxes;
     for (var i = 0; i < boxes.length && left > 0; i++) {
-      var b = boxes[i];
-      if (b.blocked && !b.dispelled) continue;
-      if (!b.enchanted && (b.holdsExponent || usedExp)) continue;
-      if (b.blocked) hit++;
+      if (!boxAcceptsCube(boxes[i], usedExp)) continue;
+      if (boxes[i].blocked && boxes[i].dispelled) return true;
       left--;
     }
-    return hit;
+    return false;
   }
 
   function evalTokens(tokens) {
@@ -799,7 +799,7 @@
     if (card.condition === "must-blocked") {
       var usedBlocked = false;
       OPS.forEach(function (op) {
-        if (usesOfBlockedBoxes(fight, op, ops[op]) > 0) usedBlocked = true;
+        if (cubeLandsOnDispelledBlock(fight, op, ops[op])) usedBlocked = true;
       });
       if (!usedBlocked) return { ok: false, error: "必须使用至少一个原本被封锁的运算符。" };
     }

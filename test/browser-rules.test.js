@@ -28,6 +28,7 @@ function serve() {
 }
 
 async function drag(page, handle, x, y) {
+  await handle.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
   const box = await handle.boundingBox();
   const sx = box.x + box.width / 2;
   const sy = box.y + box.height / 2;
@@ -43,8 +44,15 @@ async function dice(page) {
 
 async function dropOnExpr(page, index) {
   const expr = await page.$(".expr");
+  const die = (await dice(page))[index];
+  await die.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
+  await expr.evaluate((el) => el.scrollIntoView({ block: "nearest", inline: "nearest" }));
   const box = await expr.boundingBox();
-  await drag(page, (await dice(page))[index], box.x + box.width - 20, box.y + box.height / 2);
+  const from = await die.boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2, { steps: 18 });
+  await page.mouse.up();
 }
 
 test("drag builds an expression, hint opens, and refresh restores the run", { timeout: 60000 }, async () => {

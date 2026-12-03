@@ -1,0 +1,33 @@
+#!/bin/sh
+# Block a push that updates main on matrixjoeq/mathknight until the full
+# regression suite passes. GitHub Actions may still deploy Pages after that
+# push; this hook is what stops the push from happening first.
+
+set -e
+
+remote_url=${2-}
+
+case "$remote_url" in
+  *matrixjoeq/mathknight*)
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+updating_main=0
+while IFS=' ' read -r local_ref local_sha remote_ref remote_sha
+do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    updating_main=1
+  fi
+done
+
+if [ "$updating_main" != "1" ]; then
+  exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+
+echo "mathknight: full regression must pass before main is updated."
+npm test
