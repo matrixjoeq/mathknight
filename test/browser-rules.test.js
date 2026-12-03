@@ -1,0 +1,157 @@
+/* Browser coverage for drag, the hint button, and refresh restoring an open run.
+   Logic rules live in test/rules.test.js. */
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const puppeteer = require("puppeteer-core");
+
+const root = path.resolve(__dirname, "..");
+const port = 8765;
+
+function serve() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const rel = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);
+    const file = path.join(root, rel);
+    if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404);
+      res.end("missing");
+      return;
+    }
+    res.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream" });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve(server)));
+}
+
+async function drag(page, handle, x, y) {
+  const box = await handle.boundingBox();
+  const sx = box.x + box.width / 2;
+  const sy = box.y + box.height / 2;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 18 });
+  await page.mouse.up();
+}
+
+async function dice(page) {
+  return page.$$(".dice-row .die");
+}
+
+async function dropOnExpr(page, index) {
+  const expr = await page.$(".expr");
+  const box = await expr.boundingBox();
+  await drag(page, (await dice(page))[index], box.x + box.width - 20, box.y + box.height / 2);
+}
+
+test("drag builds an expression, hint opens, and refresh restores the run", { timeout: 60000 }, async () => {
+  const server = await serve();
+  const browser = await puppeteer.launch({
+    executablePath: "/usr/bin/google-chrome",
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"]
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800 });
+    page.on("pageerror", (err) => { throw err; });
+    await page.goto("http://127.0.0.1:" + port + "/", { waitUntil: "networkidle0" });
+    await page.evaluate(() => {
+      const run = MK.createRun("base", "easy", () => 0);
+      run.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1][i]; });
+      run.fight.enemyDice = [4];
+      run.fight.enemyBase = 9;
+      run.fight.expr = [];
+      run.fight.steps = [];
+      run.fight.caret = 0;
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+    });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".qmark");
+    const labels = await page.$$eval(".dice-row .die", (nodes) => nodes.map((n) => n.getAttribute("aria-label")));
+    assert.deepEqual(labels, ["1点", "1点", "2点", "1点"]);
+    assert.equal(await page.$eval(".target .num", (n) => n.textContent), "9");
+
+    await page.click(".qmark");
+    await page.waitForSelector(".modal");
+    const hint = await page.$eval(".modal", (n) => n.textContent);
+    assert.match(hint, /NO EXPONENTS ALLOWED/);
+    assert.match(hint, /至少使用 4 颗骰子/);
+    await page.click("[data-act=close-hint]");
+    assert.equal(await page.$(".modal"), null);
+
+    const banner = await (await page.$(".banner")).boundingBox();
+    await drag(page, (await dice(page))[0], banner.x + 30, banner.y + 12);
+    assert.match(await page.$eval(".error", (n) => n.textContent), /把骰子拖到算式/);
+
+    await dropOnExpr(page, 0);
+    assert.equal(await page.$eval(".expr", (n) => n.textContent.trim()), "1");
+    await dropOnExpr(page, 0);
+    assert.match(await page.$eval(".error", (n) => n.textContent), /已经用过/);
+
+    const savedId = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).id);
+    const savedDie = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).fight.dice.map((d) => d.value));
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".expr .token");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).id), savedId);
+    assert.deepEqual(await page.$$eval(".dice-row .die", (nodes) => nodes.map((n) => n.getAttribute("aria-label"))), labels);
+    assert.deepEqual(savedDie, [1, 1, 2, 1]);
+    assert.match(await page.$eval(".expr", (n) => n.textContent), /1/);
+    assert.equal(await page.$eval("img.art", (n) => n.alt), "Silent Knight");
+
+    await page.click("[data-act=clear]");
+    await page.click("[data-act=solve]");
+    assert.match(await page.$eval(".error", (n) => n.textContent), /先拖入骰子组成算式/);
+
+    await dropOnExpr(page, 0);
+    await page.click('[data-act=op][data-op="+"]');
+    await dropOnExpr(page, 1);
+    await page.click("[data-act=solve]");
+    assert.match(await page.$eval(".error", (n) => n.textContent), /至少要使用 4 颗骰子/);
+
+    await page.click("[data-act=clear]");
+    await page.click('[data-act=paren][data-p="("]');
+    await dropOnExpr(page, 0);
+    await page.click('[data-act=op][data-op="+"]');
+    await dropOnExpr(page, 1);
+    await page.click('[data-act=paren][data-p=")"]');
+    await page.click('[data-act=op][data-op="*"]');
+    await page.click('[data-act=paren][data-p="("]');
+    await dropOnExpr(page, 2);
+    await page.click('[data-act=op][data-op="/"]');
+    await dropOnExpr(page, 3);
+    await page.click('[data-act=paren][data-p=")"]');
+    await page.click("[data-act=solve]");
+    assert.match(await page.$eval(".error", (n) => n.textContent), /结果是 4，目标是 9/);
+
+    await page.evaluate(() => {
+      const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+      run.fight.enemyBase = 4;
+      run.fight.expr = [];
+      run.fight.caret = 0;
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+    });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".dice-row .die");
+    await page.click('[data-act=paren][data-p="("]');
+    await dropOnExpr(page, 0);
+    await page.click('[data-act=op][data-op="+"]');
+    await dropOnExpr(page, 1);
+    await page.click('[data-act=paren][data-p=")"]');
+    await page.click('[data-act=op][data-op="*"]');
+    await page.click('[data-act=paren][data-p="("]');
+    await dropOnExpr(page, 2);
+    await page.click('[data-act=op][data-op="/"]');
+    await dropOnExpr(page, 3);
+    await page.click('[data-act=paren][data-p=")"]');
+    await page.click("[data-act=solve]");
+    await page.waitForSelector("h2");
+    assert.match(await page.$eval("h2", (n) => n.textContent), /击败了 Silent Knight/);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

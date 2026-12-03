@@ -105,7 +105,7 @@
       var boxes = src.map(function () { return { blocked: false, enchanted: false, dispelled: false, holdsExponent: false }; });
       var spec = card.blocks[op];
       var rowEnchant = !off && card.enchanted.indexOf(op) >= 0;
-      if (rowEnchant) boxes.forEach(function (b) { b.enchanted = true; });
+      if (rowEnchant && boxes.length) boxes[boxes.length - 1].enchanted = true;
       if (spec.arrow) {
         boxes.forEach(function (b) { if (!b.enchanted) b.blocked = true; });
       }
@@ -210,7 +210,6 @@
   function blankExpr(fight, card) {
     fight.expr = [];
     fight.caret = 0;
-    fight.steps = [];
     if (card && card.condition === "mirror" && fight.mirrorDieId) {
       fight.expr = [{ t: "num", value: chainStartOf(fight, card), carry: true }];
       fight.caret = 1;
@@ -338,9 +337,6 @@
       for (var j = 0; j < tokens.length; j++) if (tokens[j].dieId === id) return true;
     }
     if (fight.root && fight.root.ids.indexOf(id) >= 0) return true;
-    for (var k = 0; k < OPS.length; k++) {
-      if (fight.exponents[OPS[k]] === id) return true;
-    }
     return false;
   }
 
@@ -568,8 +564,9 @@
     var n = 0;
     fight.rows[op].boxes.forEach(function (b) {
       if (b.blocked && !b.dispelled) return;
+      if (b.enchanted) { n++; return; }
       if (b.holdsExponent) return;
-      if (usedExp && !b.enchanted) return;
+      if (usedExp) return;
       n++;
     });
     return n;

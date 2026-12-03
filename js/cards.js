@@ -271,10 +271,10 @@
       elite: false,
       role: "middle",
       heart: true,
-      blocks: blocks(Z, R(0, true), Z, R(2, false)),
+      blocks: blocks(Z, Z, Z, R(1, true)),
       condition: "use-all",
       quote: "YOU MUST NOT LEAVE ANY DICE OR ACTION CUBE UNUSED.",
-      hint: "必须用上每一颗骰子，也必须用上每一颗行动方块。减法整行被箭封锁。"
+      hint: "必须用上每一颗骰子，也必须用上每一颗行动方块。除法整行被箭封锁。"
     }),
     card({
       id: "war-worm",

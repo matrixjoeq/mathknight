@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/rules.test.js",
+    "test:browser": "node --test --test-concurrency=1 test/browser-rules.test.js"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.15.0"
+  }
+}
