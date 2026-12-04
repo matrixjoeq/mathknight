@@ -371,8 +371,8 @@
     var opsHtml = OPS.map(function (op) {
       var boxes = fight.rows[op].boxes.map(function (b, i) {
         var last = i === fight.rows[op].boxes.length - 1;
-        /* An exponent locks the whole row. Enchanted boxes stay open. */
-        var visuallyLocked = !!fight.exponents[op] && !b.enchanted;
+        /* The row locks after the exponent's step is committed. Enchanted boxes stay open. */
+        var visuallyLocked = MK.rowExponentCommitted(fight, op) && !b.enchanted;
         var cls = "box";
         if (b.enchanted) cls += " enchanted";
         if (b.blocked && !b.dispelled) cls += " blocked";
@@ -462,7 +462,7 @@
       '<button type="button" class="btn" data-act="clear">清空</button>' + chainBtn +
       '<button type="button" class="btn primary" data-act="solve">结算击败</button></div>' +
       "<h3>运算符</h3><div class=\"op-board\">" + opsHtml + "</div>" +
-      '<p class="tiny">蓝按钮把运算符加到算式末尾。把骰子拖到最右边带数字的格子上使用指数，整行会被锁住，附魔格除外。</p>' +
+      '<p class="tiny">蓝按钮把运算符加到算式末尾。骰子放上指数后，同一条算式仍可使用该运算符。这一步确认后整行才锁住，附魔格除外。</p>' +
       spells +
       '<div class="actions">' + niceGo + reroll +
       '<button type="button" class="btn ghost" data-act="abandon">放弃这局</button></div>' +

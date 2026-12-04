@@ -274,12 +274,13 @@ async function assertExponentRowLocks(page) {
       run.screen = "fight";
       run.outcome = null;
       run.resolution = null;
-      run.fight.cardId = "troll-king";
+      run.fight.cardId = "forgotten-duellist";
       run.fight.awaiting = null;
       run.fight.expr = [];
       run.fight.steps = [];
       run.fight.caret = 0;
       run.fight.exponents = {};
+      run.fight.dice.forEach((d, i) => { d.value = 2; });
       run.fight.root = null;
       run.fight.dark = null;
       run.fight.rerollPick = [];
@@ -318,6 +319,26 @@ async function assertExponentRowLocks(page) {
     await dropDie(page, 3, ".box[data-op=div]");
     assert.equal(await page.$(".error"), null);
 
+    const pending = await readBoxes(page, "add");
+    assert.ok(!classSet(pending[0].cls).has("locked"), "addition locks before the exponent is committed");
+    assert.ok(!classSet(pending[1].cls).has("locked"), "the exponent cell locks before commit");
+    assertPowerCell(pending[1], 2);
+    assert.equal(pending[0].mark, "");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
+    assert.equal(await page.$(".error"), null);
+    await clickVisible(page, "[data-act=del]");
+
+    await dropDie(page, 0, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="/"]');
+    await dropDie(page, 1, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    await dropDie(page, 2, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="-"]');
+    await dropDie(page, 3, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /第 1 步/);
+
     const add = await readBoxes(page, "add");
     const sub = await readBoxes(page, "sub");
     const mul = await readBoxes(page, "mul");
@@ -354,6 +375,75 @@ async function assertExponentRowLocks(page) {
     const still = await readBoxes(page, "div");
     assertLockedPaint(still[0], "another row stays locked", lockPaint);
     assertEnchantedOpen(still[1], "enchanted exponent 4 cell", before.div[1], lockPaint);
+  } finally {
+    await page.evaluate((raw) => localStorage.setItem("mk-spellblade-run", raw), snapshot);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".qmark");
+  }
+}
+
+/* 3^2/(1+2) on a normal enemy: the addition-row exponent must not reject +. */
+async function assertExponentSameExpression(page) {
+  const snapshot = await page.evaluate(() => localStorage.getItem("mk-spellblade-run"));
+  try {
+    await save(page, () => {
+      const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+      run.screen = "fight";
+      run.outcome = null;
+      run.resolution = null;
+      run.choice = null;
+      run.version = "base";
+      run.fight.cardId = "the-grey";
+      run.fight.awaiting = null;
+      run.fight.level = 1;
+      run.fight.phaseN = 1;
+      run.fight.enemyDice = [3];
+      run.fight.enemyBase = 3;
+      run.fight.expr = [];
+      run.fight.steps = [];
+      run.fight.caret = 0;
+      run.fight.exponents = {};
+      run.fight.root = null;
+      run.fight.dark = null;
+      run.fight.rollImpossible = false;
+      run.fight.rollNote = "";
+      run.fight.rerollPick = [];
+      run.fight.dice.forEach((d, i) => { d.value = [3, 1, 2, 1][i]; });
+      ["add", "sub", "mul", "div"].forEach((op) => {
+        run.fight.rows[op].boxes.forEach((b) => {
+          b.blocked = false;
+          b.enchanted = false;
+          b.dispelled = false;
+          b.holdsExponent = false;
+        });
+      });
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+    });
+    await page.waitForSelector('[data-drop=exponent][data-op=add]');
+    await dropDie(page, 0, '[data-drop=exponent][data-op=add]');
+    const placed = await readBoxes(page, "add");
+    assert.ok(!classSet(placed[0].cls).has("locked"), "placing the exponent locked addition");
+    assertPowerCell(placed[placed.length - 1], 2);
+    await dropDie(page, 0, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="/"]');
+    await clickVisible(page, '[data-act=paren][data-p="("]');
+    await dropDie(page, 1, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
+    assert.equal(await page.$(".error"), null);
+    const still = await readBoxes(page, "add");
+    assert.ok(!classSet(still[0].cls).has("locked"), "addition locked while the expression was still open");
+    await dropDie(page, 2, ".expr");
+    await clickVisible(page, '[data-act=paren][data-p=")"]');
+    await clickVisible(page, "[data-act=solve]");
+    const early = await page.$eval(".error", (n) => n.textContent);
+    assert.match(early, /至少要使用 4 颗骰子/);
+    assert.doesNotMatch(early, /可用次数/);
+    await clickVisible(page, '[data-act=op][data-op="*"]');
+    await dropDie(page, 3, ".expr");
+    await clickVisible(page, "[data-act=solve]");
+    await page.waitForSelector("[data-act=up-die]");
+    assert.match(await text(page), /击败了 The Grey/);
   } finally {
     await page.evaluate((raw) => localStorage.setItem("mk-spellblade-run", raw), snapshot);
     await page.reload({ waitUntil: "networkidle0" });
@@ -403,6 +493,7 @@ async function play(page) {
   await assertPlayerCardReadable(page);
   await assertHintOutsideCard(page);
   await assertExponentRowLocks(page);
+  await assertExponentSameExpression(page);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));

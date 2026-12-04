@@ -556,7 +556,7 @@ test("exponents apply to a die, then lock that row except the enchanted box", ()
   expectWin(used, [0, "/", 1, "+", 2, "-", 3]);
   const locked = newRun("cockatrice", { values: [2, 2, 2, 2], enemy: [4] });
   MK.setExponent(locked, locked.fight.dice[0].id, "mul");
-  expectFail(locked, [0, "*", 1, "+", 2, "-", 3], opErr("mul"));
+  expectFail(locked, [0, "*", 1, "+", 2, "-", 3], "结果是 16，目标是 4。");
   const blocked = newRun("flameborn", {
     rolls: [face(1), face(3), face(2), face(2)],
     values: [2, 2, 2],
@@ -566,9 +566,82 @@ test("exponents apply to a die, then lock that row except the enchanted box", ()
   const troll = newRun("troll-king", { grant: { sub: 1, div: 2 }, values: [2, 2, 2, 2], enemy: [4] });
   cover("troll-king");
   assert.equal(MK.setExponent(troll, troll.fight.dice[0].id, "div").ok, true);
-  expectFail(troll, [0, "/", 1, "/", 2, "-", 3], opErr("div"));
+  expectFail(troll, [0, "/", 1, "/", 2, "-", 3], "结果是 2，目标是 4。");
   assert.equal(MK.setExponent(troll, troll.fight.dice[0].id, "div").ok, true);
   expectWin(troll, [0, "/", 1, "-", 2, "-", 3]);
+});
+
+test("an addition-row exponent does not spend addition inside the same expression", () => {
+  const chainErr = "这场必须链式计算，括号里的结果要先单独成一步。";
+  const run = newRun("the-grey", { values: [3, 1, 2, 1], enemy: [3] });
+  const die = run.fight.dice[0].id;
+  assert.equal(MK.setExponent(run, die, "add").ok, true);
+  assert.equal(MK.rowExponentCommitted(run.fight, "add"), false);
+  assert.equal(MK.insertOp(run, "+").ok, true);
+  MK.removeAt(run, 0);
+  lay(run, [0, "/", "(", 1, "+", 2, ")", "*", 3]);
+  const ready = MK.validate(run);
+  assert.equal(ready.ok, true, ready.error);
+  assert.equal(ready.ops.add, 1);
+  assert.equal(ready.ops.div, 1);
+  assert.equal(ready.ops.mul, 1);
+  assert.equal(ready.ops.sub, 0);
+  assert.equal(MK.rowExponentCommitted(run.fight, "add"), false);
+  assert.equal(MK.commitSolve(run).win, true);
+
+  const short = newRun("the-grey", { values: [3, 1, 2, 1], enemy: [3] });
+  MK.setExponent(short, short.fight.dice[0].id, "add");
+  lay(short, [0, "/", "(", 1, "+", 2, ")"]);
+  const few = MK.validate(short);
+  assert.equal(few.ok, false);
+  assert.equal(few.error, "至少要使用 4 颗骰子。");
+  assert.notEqual(few.error, opErr("add"));
+
+  const twice = newRun("the-grey", { values: [3, 1, 2, 1], enemy: [12] });
+  MK.setExponent(twice, twice.fight.dice[0].id, "add");
+  expectFail(twice, [0, "+", 1, "+", 2], opErr("add"));
+
+  const fd = newRun("forgotten-duellist", { values: [3, 1, 2, 1], enemy: [3] });
+  MK.setExponent(fd, fd.fight.dice[0].id, "add");
+  lay(fd, [0, "/", "(", 1, "+", 2, ")", "*", 3]);
+  const denied = MK.commitSolve(fd);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.error, chainErr);
+  assert.equal(MK.commitStep(fd).error, chainErr);
+  assert.equal(MK.rowExponentCommitted(fd.fight, "add"), false);
+  assert.equal(fd.fight.steps.length, 0);
+
+  const spent = newRun("forgotten-duellist", { grant: { add: 1 }, values: [3, 1, 2, 4], enemy: [12] });
+  MK.setExponent(spent, spent.fight.dice[0].id, "add");
+  lay(spent, [0, "+", 1]);
+  assert.equal(MK.commitStep(spent).value, 10);
+  assert.equal(MK.rowExponentCommitted(spent.fight, "add"), true);
+  assert.equal(spent.fight.steps[0].tokens.some((t) => t.op === "+"), true);
+  assert.equal(spent.fight.steps[0].tokens.some((t) => t.exp === 2), true);
+  lay(spent, ["+", 2]);
+  assert.equal(MK.commitStep(spent).error, opErr("add"));
+  assert.equal(spent.fight.steps.length, 1);
+  assert.equal(MK.clearExponent(spent, "add").ok, true);
+  assert.equal(MK.rowExponentCommitted(spent.fight, "add"), false);
+
+  const open = newRun("forgotten-duellist", { difficulty: "hard", grant: { add: 1 }, values: [3, 1, 2, 4], enemy: [12] });
+  assert.equal(open.fight.rows.add.boxes[1].enchanted, true);
+  MK.setExponent(open, open.fight.dice[0].id, "add");
+  lay(open, [0, "+", 1]);
+  assert.equal(MK.commitStep(open).value, 10);
+  lay(open, ["+", 3, "-", 2]);
+  assert.equal(MK.commitStep(open).value, 12);
+  const solved = MK.validate(open);
+  assert.equal(solved.ok, true, solved.error);
+  assert.equal(solved.ops.add, 2);
+
+  const fallen = newRun("forgotten-duellist", { difficulty: "hard", values: [2, 2, 2, 2], enemy: [16] });
+  fallen.fight.rows.mul.boxes[0].enchanted = false;
+  MK.setExponent(fallen, fallen.fight.dice[0].id, "mul");
+  lay(fallen, [0, "*", 1]);
+  assert.equal(MK.commitStep(fallen).value, 16);
+  lay(fallen, ["*", 2]);
+  assert.equal(MK.commitStep(fallen).error, opErr("mul"));
 });
 
 test("fallen one enchantments do not protect the gold box", () => {
@@ -579,7 +652,7 @@ test("fallen one enchantments do not protect the gold box", () => {
   assert.equal(run.fight.rows.sub.boxes[0].blocked, true);
   assert.equal(run.fight.rows.div.boxes[0].blocked, true);
   MK.setExponent(run, run.fight.dice[0].id, "mul");
-  expectFail(run, [0, "*", 1], opErr("mul"));
+  expectFail(run, [0, "*", 1], "至少要使用 4 颗骰子。");
   const passed = MK.validate(run);
   lay(run, [1, "+", 2]);
   const addTry = MK.validate(run);
