@@ -228,9 +228,10 @@ picture { display: block; max-width: 100%; }
   background: rgba(255, 255, 255, 0.03);
 }
 .box.enchanted { border-color: var(--gold); box-shadow: inset 0 0 0 2px rgba(228, 194, 122, 0.35); }
-.box.blocked { background: rgba(196, 75, 60, 0.85); color: white; border-color: #8d2a22; }
 .box.dispelled { background: rgba(47, 111, 190, 0.35); }
 .box.exponent { outline: 2px solid var(--moss); }
+.box.blocked,
+.box.locked { background: rgba(196, 75, 60, 0.85); color: white; border-color: #8d2a22; }
 .box .mark { font-size: 1.3rem; }
 
 .spell {

@@ -184,6 +184,183 @@ async function armPuzzle(page, values, enemy) {
   }, values, enemy);
 }
 
+function classSet(cls) {
+  return new Set(String(cls).split(/\s+/).filter(Boolean));
+}
+
+async function readBoxes(page, op) {
+  return page.$$eval(".box[data-op=\"" + op + "\"]", (nodes) => nodes.map((n) => {
+    const cs = getComputedStyle(n);
+    const rect = n.getBoundingClientRect();
+    const btn = n.querySelector("[data-act=clear-exp]");
+    const btnRect = btn ? btn.getBoundingClientRect() : null;
+    return {
+      cls: n.className,
+      mark: n.querySelector(".mark").textContent.trim(),
+      bg: cs.backgroundColor,
+      border: cs.borderTopColor,
+      color: cs.color,
+      opacity: cs.opacity,
+      w: rect.width,
+      h: rect.height,
+      clear: btn ? btn.textContent.trim() : "",
+      clearW: btnRect ? btnRect.width : 0,
+      clearH: btnRect ? btnRect.height : 0
+    };
+  }));
+}
+
+function assertLockedPaint(box, label, paint) {
+  const names = classSet(box.cls);
+  assert.ok(names.has("locked"), label + " does not show the row lock (" + box.cls + ")");
+  assert.equal(box.bg, paint.bg, label + " fill is not the blocked-box red");
+  assert.equal(box.border, paint.border, label + " border is not the blocked-box border");
+  assert.equal(box.color, paint.color, label + " text is not the blocked-box text");
+  assert.equal(box.opacity, "1", label + " is faded");
+  assert.ok(box.w >= 44 && box.h >= 44, label + " is not a visible cell");
+}
+
+function assertEnchantedOpen(box, label, before, lockPaint) {
+  const names = classSet(box.cls);
+  assert.ok(!names.has("locked"), label + " looks locked after the exponent");
+  assert.ok(!names.has("blocked"), label + " looks blocked");
+  assert.ok(names.has("enchanted"), label + " lost the enchanted frame");
+  assert.equal(box.bg, before.bg, label + " fill changed");
+  assert.equal(box.border, before.border, label + " border changed");
+  assert.notEqual(box.bg, lockPaint.bg, label + " uses the lock fill");
+  assert.notEqual(box.border, lockPaint.border, label + " uses the lock border");
+  assert.notEqual(box.mark, "×", label + " shows a block mark");
+  assert.equal(box.opacity, "1", label + " is faded");
+  assert.ok(box.w >= 44 && box.h >= 44, label + " is not a visible cell");
+}
+
+function assertPowerCell(box, power) {
+  assert.equal(box.mark, String(power), "exponent cell should keep showing " + power);
+  assert.equal(box.clear, "取下");
+  assert.ok(box.clearW >= 8 && box.clearH >= 8, "取下 is not visible on the exponent cell");
+  assert.ok(classSet(box.cls).has("exponent"), "exponent cell lost its exponent mark");
+}
+
+async function assertBoxesOnScreen(page, op) {
+  const count = await page.$$eval(".box[data-op=\"" + op + "\"]", (nodes) => nodes.length);
+  for (let i = 0; i < count; i++) {
+    const handle = (await page.$$(".box[data-op=\"" + op + "\"]"))[i];
+    await reveal(page, handle);
+    const box = await handle.boundingBox();
+    const vp = page.viewport();
+    assert.ok(box && box.width >= 44 && box.height >= 40, op + " box " + i + " has no size");
+    assert.ok(box.y >= -1 && box.y + 8 <= vp.height, op + " box " + i + " is outside the viewport");
+    const covered = await page.evaluate((name, index) => {
+      const el = document.querySelectorAll(".box[data-op=\"" + name + "\"]")[index];
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 24));
+      if (!hit) return "nothing";
+      if (hit === el || el.contains(hit)) return "";
+      return hit.className || hit.tagName;
+    }, op, i);
+    assert.equal(covered, "", op + " box " + i + " is covered by " + covered);
+  }
+}
+
+/* Powers 2, 3, and 4. A locked row uses the blocked-box paint except on enchanted cells. */
+async function assertExponentRowLocks(page) {
+  const snapshot = await page.evaluate(() => localStorage.getItem("mk-spellblade-run"));
+  try {
+    await save(page, () => {
+      const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
+      function cell(extra) {
+        return Object.assign({ blocked: false, enchanted: false, dispelled: false, holdsExponent: false }, extra || {});
+      }
+      run.screen = "fight";
+      run.outcome = null;
+      run.resolution = null;
+      run.fight.cardId = "troll-king";
+      run.fight.awaiting = null;
+      run.fight.expr = [];
+      run.fight.steps = [];
+      run.fight.caret = 0;
+      run.fight.exponents = {};
+      run.fight.root = null;
+      run.fight.dark = null;
+      run.fight.rerollPick = [];
+      run.fight.rows = {
+        add: { boxes: [cell(), cell()] },
+        sub: { boxes: [cell({ enchanted: true }), cell()] },
+        mul: { boxes: [cell({ blocked: true }), cell()] },
+        div: { boxes: [cell(), cell({ enchanted: true })] }
+      };
+      run.ops.add.exp = 2;
+      run.ops.sub.exp = 2;
+      run.ops.mul.exp = 3;
+      run.ops.div.exp = 4;
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
+    });
+    await page.waitForSelector(".box[data-op=div].enchanted");
+    const before = {
+      add: await readBoxes(page, "add"),
+      sub: await readBoxes(page, "sub"),
+      mul: await readBoxes(page, "mul"),
+      div: await readBoxes(page, "div")
+    };
+    assert.ok(classSet(before.mul[0].cls).has("blocked"), "needed a blocked box as the lock reference");
+    const lockPaint = { bg: before.mul[0].bg, border: before.mul[0].border, color: before.mul[0].color };
+    assert.notEqual(before.add[0].bg, lockPaint.bg, "an open box already uses the lock fill");
+    assert.ok(classSet(before.sub[0].cls).has("enchanted"));
+    assert.ok(classSet(before.div[1].cls).has("enchanted"));
+    assert.notEqual(before.div[1].border, lockPaint.border, "enchanted box already uses the lock border");
+    assert.equal(before.add[1].mark, "2");
+    assert.equal(before.mul[1].mark, "3");
+    assert.equal(before.div[1].mark, "4");
+
+    await dropDie(page, 0, ".box[data-op=add]");
+    await dropDie(page, 1, ".box[data-op=sub]");
+    await dropDie(page, 2, ".box[data-op=mul]");
+    await dropDie(page, 3, ".box[data-op=div]");
+    assert.equal(await page.$(".error"), null);
+
+    const add = await readBoxes(page, "add");
+    const sub = await readBoxes(page, "sub");
+    const mul = await readBoxes(page, "mul");
+    const div = await readBoxes(page, "div");
+    assertLockedPaint(add[0], "add cube box after exponent 2", lockPaint);
+    assert.equal(add[0].mark, "×");
+    assertLockedPaint(add[1], "add exponent 2 cell", lockPaint);
+    assertPowerCell(add[1], 2);
+    assertEnchantedOpen(sub[0], "enchanted box beside exponent 2", before.sub[0], lockPaint);
+    assert.equal(sub[0].mark, "");
+    assert.equal(sub[0].clear, "");
+    assertLockedPaint(sub[1], "sub exponent 2 cell", lockPaint);
+    assertPowerCell(sub[1], 2);
+    assertLockedPaint(mul[0], "blocked box stays locked after exponent 3", lockPaint);
+    assert.equal(mul[0].mark, "×");
+    assertLockedPaint(mul[1], "mul exponent 3 cell", lockPaint);
+    assertPowerCell(mul[1], 3);
+    assertLockedPaint(div[0], "div cube box after exponent 4", lockPaint);
+    assert.equal(div[0].mark, "×");
+    assertEnchantedOpen(div[1], "enchanted exponent 4 cell", before.div[1], lockPaint);
+    assertPowerCell(div[1], 4);
+
+    for (const op of ["add", "sub", "mul", "div"]) await assertBoxesOnScreen(page, op);
+    await fits(page);
+
+    await clickVisible(page, '[data-act=clear-exp][data-op=add]');
+    const cleared = await readBoxes(page, "add");
+    assert.ok(!classSet(cleared[0].cls).has("locked"), "removing the exponent left the row locked");
+    assert.ok(!classSet(cleared[1].cls).has("locked"), "removing the exponent left the exponent cell locked");
+    assert.equal(cleared[0].mark, "");
+    assert.equal(cleared[1].mark, "2");
+    assert.equal(cleared[1].clear, "");
+    assert.equal(cleared[0].bg, before.add[0].bg);
+    const still = await readBoxes(page, "div");
+    assertLockedPaint(still[0], "another row stays locked", lockPaint);
+    assertEnchantedOpen(still[1], "enchanted exponent 4 cell", before.div[1], lockPaint);
+  } finally {
+    await page.evaluate((raw) => localStorage.setItem("mk-spellblade-run", raw), snapshot);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".qmark");
+  }
+}
+
 async function buildFour(page) {
   await clickVisible(page, '[data-act=paren][data-p="("]');
   await dropDie(page, 0, ".expr");
@@ -225,6 +402,7 @@ async function play(page) {
   assert.equal(await page.$$eval(".box.enchanted", (nodes) => nodes.length), 0);
   await assertPlayerCardReadable(page);
   await assertHintOutsideCard(page);
+  await assertExponentRowLocks(page);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));

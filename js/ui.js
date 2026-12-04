@@ -370,15 +370,20 @@
     var prevText = prev ? (prev.ok ? "这一步目前等于 " + prev.value : prev.error) : "把骰子拖进算式。点一下骰子是选中重掷，拖动才放进算式。";
     var opsHtml = OPS.map(function (op) {
       var boxes = fight.rows[op].boxes.map(function (b, i) {
+        var last = i === fight.rows[op].boxes.length - 1;
+        /* An exponent locks the whole row. Enchanted boxes stay open. */
+        var visuallyLocked = !!fight.exponents[op] && !b.enchanted;
         var cls = "box";
         if (b.enchanted) cls += " enchanted";
         if (b.blocked && !b.dispelled) cls += " blocked";
         if (b.dispelled) cls += " dispelled";
         if (b.holdsExponent) cls += " exponent";
-        var mark = i === boxesWait(fight, op) - 1 || i === fight.rows[op].boxes.length - 1 ? run.ops[op].exp : "";
-        if (i !== fight.rows[op].boxes.length - 1) mark = "";
+        if (visuallyLocked) cls += " locked";
+        var mark = i === boxesWait(fight, op) - 1 || last ? run.ops[op].exp : "";
+        if (!last) mark = "";
         else mark = run.ops[op].exp;
         var x = b.blocked && !b.dispelled ? "×" : mark;
+        if (visuallyLocked && !last) x = "×";
         var extra = "";
         if (run.version === "spell" && b.blocked && !b.dispelled) {
           extra = '<button type="button" class="tiny" data-act="dispel" data-op="' + op + '" data-i="' + i + '">驱散</button>';
