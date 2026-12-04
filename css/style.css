@@ -95,11 +95,22 @@ picture { display: block; max-width: 100%; }
   margin-bottom: 12px;
   font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
 }
-.topbar > picture {
-  flex: 0 0 100%;
-  max-width: 640px;
+.player-stage {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 0;
   min-width: 0;
+  max-width: 980px;
 }
+.player-frame {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 640px;
+  position: relative;
+  z-index: 2;
+}
+.player-frame picture { width: 100%; }
 .player-card {
   width: 100%;
   max-width: 640px;
@@ -108,6 +119,47 @@ picture { display: block; max-width: 100%; }
   object-fit: contain;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: -8px 0 0 rgba(0, 0, 0, 0.18), 8px 0 0 rgba(0, 0, 0, 0.18);
+}
+.tuck {
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  z-index: 1;
+}
+.tuck-left { margin-right: -12px; }
+.tuck-right { margin-left: -12px; }
+.tuck picture {
+  position: relative;
+  flex: 0 0 auto;
+  width: clamp(48px, 12vw, 132px);
+  min-height: 148px;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  align-self: stretch;
+}
+.tuck img.tuck-card {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: auto;
+  max-width: none;
+}
+.tuck-left img.tuck-card { left: 0; }
+.tuck-right img.tuck-card { right: 0; }
+.reward-show { margin: 10px 0 4px; }
+.reward-show picture { max-width: 640px; }
+.reward-card {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: var(--shadow);
 }
 .stat { color: var(--dim); }
 .stat b { color: var(--ink); }
@@ -167,6 +219,7 @@ picture { display: block; max-width: 100%; }
 }
 
 .dice-row, .expr, .op-row, .spell-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.op-row { flex-wrap: nowrap; }
 .expr {
   min-height: 74px;
   padding: 8px;

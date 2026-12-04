@@ -43,6 +43,7 @@
     OPS.forEach(function (op) {
       ops[op] = {
         exp: player.exp[op],
+        /* Index 0 is the character's own column. Later columns are upgrades, to its right. */
         boxes: [{ enchanted: !!player.enchantedColumn }]
       };
     });
@@ -109,7 +110,8 @@
       });
       var spec = card.blocks[op];
       var rowEnchant = !off && card.enchanted.indexOf(op) >= 0;
-      if (rowEnchant && boxes.length) boxes[boxes.length - 1].enchanted = true;
+      /* The gold box enchants the character's own column. Upgrade columns stay as inherited. */
+      if (rowEnchant && boxes.length) boxes[0].enchanted = true;
       if (spec.arrow) {
         boxes.forEach(function (b) { if (!b.enchanted) b.blocked = true; });
       }
@@ -418,7 +420,7 @@
     OPS.forEach(function (op) {
       if (!fight.exponents[op]) return;
       var boxes = fight.rows[op].boxes;
-      boxes[boxes.length - 1].holdsExponent = true;
+      if (boxes.length) boxes[0].holdsExponent = true;
     });
   }
 
@@ -430,7 +432,7 @@
     var d = findDie(fight, dieId);
     if (!d) return { ok: false, error: "只能把手里的实体骰子放到指数上。" };
     var boxes = fight.rows[op].boxes;
-    var home = boxes[boxes.length - 1];
+    var home = boxes[0];
     if (home.blocked && !home.dispelled) return { ok: false, error: "这个指数格被封锁了。" };
     if (fight.exponents[op] && fight.exponents[op] !== dieId) {
       stripExp(fight, fight.exponents[op]);
@@ -837,7 +839,7 @@
       var tok = expDie[id];
       if (!tok) return { ok: false, error: "放到指数上的骰子必须进入算式。" };
       if (tok.expOp !== opName || tok.exp !== run.ops[opName].exp) return { ok: false, error: "指数与运算符格不符。" };
-      var home = fight.rows[opName].boxes[fight.rows[opName].boxes.length - 1];
+      var home = fight.rows[opName].boxes[0];
       if (home.blocked && !home.dispelled) return { ok: false, error: "指数格被封锁了。" };
     }
     for (var idKey in expDie) {
@@ -932,9 +934,9 @@
     if (gate.single && dieIds.length !== 1) return { ok: false, error: "一次只能重掷一颗骰子。" };
     if (card.condition === "cerulean") {
       if (!removeOp || run.ops[removeOp].boxes.length < 2) return { ok: false, error: "选择一项要拆掉的运算符升级。" };
-      run.ops[removeOp].boxes.shift();
-      /* Keep fight rows aligned: drop the leftmost box if it still exists. */
-      if (fight.rows[removeOp].boxes.length > 1) fight.rows[removeOp].boxes.shift();
+      run.ops[removeOp].boxes.pop();
+      /* The upgrade column is the rightmost one. Leave the character's own column. */
+      if (fight.rows[removeOp].boxes.length > 1) fight.rows[removeOp].boxes.pop();
       fight.log.push("拆掉了一项 " + Cards.OP_LABEL[removeOp] + " 升级。");
     }
     run.hp -= gate.cost;
@@ -1071,7 +1073,7 @@
     if (choice.type === "die") {
       if (run.diceCount >= limits.dice) return { ok: false, error: "骰子已经到上限。" };
       run.diceCount += 1;
-      run.upgrades.push({ type: "die" });
+      run.upgrades.push({ type: "die", cardId: card.id });
     } else if (choice.type === "body") {
       if (!card.heart && !card.cube) return { ok: false, error: "这张牌没有生命或行动方块。" };
       var gained = [];
@@ -1079,18 +1081,19 @@
       if (card.cube && run.actionCubes < limits.cubes) { run.actionCubes += 1; gained.push("cube"); }
       else if (card.cube && !card.heart) return { ok: false, error: "行动方块已经到上限。" };
       if (!gained.length) return { ok: false, error: "没有可获得的升级。" };
-      run.upgrades.push({ type: "body", gained: gained });
+      run.upgrades.push({ type: "body", cardId: card.id, gained: gained });
     } else if (choice.type === "op") {
       return { ok: false, error: "右侧的运算要一起收下，不能只拿一种。" };
     } else if (choice.type === "ops") {
       var added = [];
       OPS.forEach(function (op) {
         if (run.ops[op].boxes.length >= 7) return;
-        run.ops[op].boxes.unshift(inheritedBox(card, op));
+        /* Append, so the new column sits to the right of the boxes already in play. */
+        run.ops[op].boxes.push(inheritedBox(card, op));
         added.push(op);
       });
       if (!added.length) return { ok: false, error: "运算符格已经到上限。" };
-      run.upgrades.push({ type: "ops", ops: added });
+      run.upgrades.push({ type: "ops", cardId: card.id, ops: added });
     } else return { ok: false, error: "未知升级。" };
     run.resolution = null;
     proceed(run);
@@ -1200,7 +1203,7 @@
     var card = cardOf(fight.cardId);
     var lines = [];
     lines.push(card.hint);
-    var home = run.ops.add.boxes[run.ops.add.boxes.length - 1];
+    var home = run.ops.add.boxes[0];
     if (home && home.enchanted && !enchantOff(card)) {
       lines.push("四心玩家牌的第一列是附魔格，红方块和指数锁定都会跳过它。");
     }

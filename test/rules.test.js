@@ -58,7 +58,7 @@ function newRun(id, opts) {
   if (opts.dice != null) run.diceCount = opts.dice;
   if (opts.grant) {
     Object.keys(opts.grant).forEach((op) => {
-      for (let i = 0; i < opts.grant[op]; i++) run.ops[op].boxes.unshift({ enchanted: false });
+      for (let i = 0; i < opts.grant[op]; i++) run.ops[op].boxes.push({ enchanted: false });
     });
   }
   beginAgainst(run, id, opts.level || 1, opts.rolls || []);
@@ -155,12 +155,13 @@ test("easy uses the 3-heart card; hard and random use the 4-heart card", () => {
 test("the 4-heart first column stays open and keeps its exponent", () => {
   const crossed = newRun("clockwork-fiend", { difficulty: "hard", grant: { mul: 2 }, rolls: [face(1), face(3), face(1), face(5)] });
   const mul = crossed.fight.rows.mul.boxes;
-  assert.deepEqual(mul.map((b) => b.enchanted), [false, false, true]);
-  assert.deepEqual(mul.map((b) => b.blocked), [true, true, false]);
+  assert.deepEqual(mul.map((b) => b.enchanted), [true, false, false]);
+  assert.deepEqual(mul.map((b) => b.blocked), [false, true, true]);
+  assert.equal(mul[0].blocked, false);
   const arrow = newRun("uruk", { difficulty: "hard", grant: { add: 1 } });
   const add = arrow.fight.rows.add.boxes;
-  assert.deepEqual(add.map((b) => b.enchanted), [false, true]);
-  assert.deepEqual(add.map((b) => b.blocked), [true, false]);
+  assert.deepEqual(add.map((b) => b.enchanted), [true, false]);
+  assert.deepEqual(add.map((b) => b.blocked), [false, true]);
   const fallen = newRun("fallen-one", { difficulty: "hard" });
   Cards.OPS.forEach((op) => assert.equal(fallen.fight.rows[op].boxes[0].enchanted, false, op));
   assert.equal(fallen.fight.rows.sub.boxes[0].blocked, true);
@@ -178,13 +179,15 @@ test("the 4-heart first column stays open and keeps its exponent", () => {
   grown.level2 = [];
   grown.bossId = null;
   assert.equal(MK.chooseUpgrade(grown, { type: "ops" }).ok, true);
-  assert.equal(grown.ops.add.boxes[0].enchanted, false);
-  assert.equal(grown.ops.add.boxes[0].inheritedBlock, true);
-  assert.equal(grown.ops.sub.boxes[0].inheritedBlock, false);
-  assert.equal(grown.ops.mul.boxes[0].inheritedBlock, true);
-  assert.equal(grown.ops.div.boxes[0].enchanted, true);
-  assert.equal(grown.ops.div.boxes[0].inheritedBlock, false);
-  assert.equal(grown.ops.add.boxes[grown.ops.add.boxes.length - 1].enchanted, true);
+  assert.equal(grown.ops.add.boxes[0].enchanted, true);
+  assert.equal(!!grown.ops.add.boxes[0].inheritedBlock, false);
+  const gained = (op) => grown.ops[op].boxes[grown.ops[op].boxes.length - 1];
+  assert.equal(gained("add").enchanted, false);
+  assert.equal(gained("add").inheritedBlock, true);
+  assert.equal(gained("sub").inheritedBlock, false);
+  assert.equal(gained("mul").inheritedBlock, true);
+  assert.equal(gained("div").enchanted, true);
+  assert.equal(gained("div").inheritedBlock, false);
 });
 
 test("Make Camp only changes the Spellblade upgrade pool", () => {
@@ -339,23 +342,23 @@ test("crosses start at the right and arrows block a row, skipping the enchanted 
   const troll = newRun("troll-king", { grant: { add: 2, div: 2 } });
   assert.deepEqual(troll.fight.rows.add.boxes.map((b) => b.blocked), [true, true, true]);
   const div = troll.fight.rows.div.boxes;
-  assert.deepEqual(div.map((b) => b.enchanted), [false, false, true]);
+  assert.deepEqual(div.map((b) => b.enchanted), [true, false, false]);
   assert.deepEqual(div.map((b) => b.blocked), [false, false, false]);
   withCard("pale-whisper", (card) => {
     card.blocks.sub = { crosses: 1, arrow: false };
   }, () => {
     const run = newRun("pale-whisper", { grant: { sub: 2 } });
     const sub = run.fight.rows.sub.boxes;
-    assert.deepEqual(sub.map((b) => b.enchanted), [false, false, true]);
-    assert.deepEqual(sub.map((b) => b.blocked), [false, true, false]);
+    assert.deepEqual(sub.map((b) => b.enchanted), [true, false, false]);
+    assert.deepEqual(sub.map((b) => b.blocked), [false, false, true]);
   });
   withCard("frogman", (card) => {
     card.blocks.add = { crosses: 0, arrow: true };
   }, () => {
     const run = newRun("frogman", { grant: { add: 2 } });
     const row = run.fight.rows.add.boxes;
-    assert.equal(row[2].enchanted, true);
-    assert.deepEqual(row.map((b) => b.blocked), [true, true, false]);
+    assert.equal(row[0].enchanted, true);
+    assert.deepEqual(row.map((b) => b.blocked), [false, true, true]);
   });
 });
 
@@ -462,9 +465,11 @@ test("body and operator upgrades follow the symbols on the card", () => {
   assert.equal(op.screen, "upgrade");
   assert.equal(MK.chooseUpgrade(op, { type: "ops" }).ok, true);
   Cards.OPS.forEach((name) => {
-    assert.equal(op.ops[name].boxes.length, 2, name);
-    assert.equal(op.ops[name].boxes[0].enchanted, false, name);
-    assert.equal(op.ops[name].boxes[0].inheritedBlock, false, name);
+    const boxes = op.ops[name].boxes;
+    assert.equal(boxes.length, 2, name);
+    assert.equal(!!boxes[0].inheritedBlock, false, name);
+    assert.equal(boxes[1].enchanted, false, name);
+    assert.equal(boxes[1].inheritedBlock, false, name);
   });
 });
 
@@ -484,12 +489,14 @@ test("left rewards and right rewards are each taken as one set", () => {
   assert.equal(grey.actionCubes, cubes);
   assert.equal(grey.fight.cardId, "silent-knight");
   Cards.OPS.forEach((name) => assert.equal(grey.ops[name].boxes.length, 2, name));
-  assert.equal(grey.ops.sub.boxes[0].inheritedBlock, true);
-  assert.equal(grey.fight.rows.sub.boxes[0].blocked, true);
-  assert.equal(grey.fight.rows.sub.boxes[1].blocked, false);
+  assert.equal(grey.ops.sub.boxes[1].inheritedBlock, true);
+  assert.equal(!!grey.ops.sub.boxes[0].inheritedBlock, false);
+  assert.equal(grey.fight.rows.sub.boxes[1].blocked, true);
+  assert.equal(grey.fight.rows.sub.boxes[0].blocked, false);
   ["add", "mul", "div"].forEach((name) => {
+    assert.equal(grey.fight.rows[name].boxes[1].blocked, false, name);
+    assert.equal(grey.ops[name].boxes[1].inheritedBlock, false, name);
     assert.equal(grey.fight.rows[name].boxes[0].blocked, false, name);
-    assert.equal(grey.ops[name].boxes[0].inheritedBlock, false, name);
   });
 
   const host = MK.createRun("base", "easy", () => 0);
@@ -507,12 +514,14 @@ test("left rewards and right rewards are each taken as one set", () => {
   finally { stop2(); }
   assert.equal(host.hp, beforeHp);
   assert.equal(host.actionCubes, beforeCubes);
-  assert.equal(host.fight.rows.add.boxes[0].blocked, true);
-  assert.equal(host.fight.rows.add.boxes[0].enchanted, false);
-  assert.equal(host.fight.rows.sub.boxes[0].blocked, false);
-  assert.equal(host.fight.rows.mul.boxes[0].blocked, true);
-  assert.equal(host.fight.rows.div.boxes[0].enchanted, true);
-  assert.equal(host.fight.rows.div.boxes[0].blocked, false);
+  assert.equal(host.fight.rows.add.boxes[1].blocked, true);
+  assert.equal(host.fight.rows.add.boxes[1].enchanted, false);
+  assert.equal(host.fight.rows.add.boxes[0].blocked, false);
+  assert.equal(host.fight.rows.sub.boxes[1].blocked, false);
+  assert.equal(host.fight.rows.mul.boxes[1].blocked, true);
+  assert.equal(host.fight.rows.div.boxes[1].enchanted, true);
+  assert.equal(host.fight.rows.div.boxes[1].blocked, false);
+  assert.equal(host.fight.rows.div.boxes[0].enchanted, false);
 
   const fallen = MK.createRun("spell", "easy", () => 0);
   fallen.screen = "upgrade";
@@ -523,9 +532,11 @@ test("left rewards and right rewards are each taken as one set", () => {
   fallen.level2 = [];
   fallen.bossId = null;
   assert.equal(MK.chooseUpgrade(fallen, { type: "ops" }).ok, true);
-  assert.equal(fallen.ops.mul.boxes[0].enchanted, false);
-  assert.equal(fallen.ops.sub.boxes[0].inheritedBlock, true);
-  assert.equal(fallen.ops.div.boxes[0].inheritedBlock, true);
+  assert.equal(fallen.ops.mul.boxes[1].enchanted, false);
+  assert.equal(fallen.ops.sub.boxes[1].inheritedBlock, true);
+  assert.equal(fallen.ops.div.boxes[1].inheritedBlock, true);
+  assert.equal(!!fallen.ops.sub.boxes[0].inheritedBlock, false);
+  assert.equal(!!fallen.ops.div.boxes[0].inheritedBlock, false);
 });
 
 test("whole numbers, brackets, below zero, and operator limits", () => {
@@ -625,7 +636,8 @@ test("an addition-row exponent does not spend addition inside the same expressio
   assert.equal(MK.rowExponentCommitted(spent.fight, "add"), false);
 
   const open = newRun("forgotten-duellist", { difficulty: "hard", grant: { add: 1 }, values: [3, 1, 2, 4], enemy: [12] });
-  assert.equal(open.fight.rows.add.boxes[1].enchanted, true);
+  assert.equal(open.fight.rows.add.boxes[0].enchanted, true);
+  assert.equal(open.fight.rows.add.boxes[1].enchanted, false);
   MK.setExponent(open, open.fight.dice[0].id, "add");
   lay(open, [0, "+", 1]);
   assert.equal(MK.commitStep(open).value, 10);
@@ -813,12 +825,14 @@ test("war worm is solved only by dispelling and using a blocked operator", () =>
     assert.equal(open.fight.rows.sub.boxes[0].blocked, false);
     expectFail(open, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
     const upgraded = newRun("war-worm", { difficulty: difficulty, cubes: 4, grant: { sub: 1 }, values: [2, 2, 2, 2], enemy: [4] });
-    assert.equal(upgraded.fight.rows.sub.boxes[0].blocked, true);
-    assert.equal(upgraded.fight.rows.sub.boxes[1].enchanted, true);
-    assert.equal(upgraded.fight.rows.sub.boxes[1].blocked, false);
+    assert.equal(upgraded.fight.rows.sub.boxes[0].enchanted, true);
+    assert.equal(upgraded.fight.rows.sub.boxes[0].blocked, false);
+    assert.equal(upgraded.fight.rows.sub.boxes[1].blocked, true);
+    assert.equal(upgraded.fight.rows.sub.boxes[1].enchanted, false);
     expectFail(upgraded, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
-    assert.equal(MK.dispel(upgraded, "sub", 0).ok, true);
-    expectWin(upgraded, [0, "*", 1, "+", 2, "-", 3]);
+    assert.equal(MK.dispel(upgraded, "sub", 1).ok, true);
+    expectFail(upgraded, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+    expectWin(upgraded, [0, "*", 1, "-", "(", 2, "-", 3, ")"]);
   });
   const undo = newRun("war-worm", { values: [2, 2, 2, 2], enemy: [4] });
   MK.dispel(undo, "sub", 0);
@@ -848,8 +862,8 @@ test("war worm counts a cube only on a box that was blocked and then dispelled",
       values: [2, 2, 2, 2],
       enemy: [4]
     });
-    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.enchanted), [false, true]);
-    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.blocked), [true, false]);
+    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.enchanted), [true, false]);
+    assert.deepEqual(upgraded.fight.rows.sub.boxes.map((b) => b.blocked), [false, true]);
     const missed = newRun("war-worm", {
       difficulty: difficulty,
       cubes: 4,
@@ -858,8 +872,9 @@ test("war worm counts a cube only on a box that was blocked and then dispelled",
       enemy: [4]
     });
     expectFail(missed, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
-    assert.equal(MK.dispel(upgraded, "sub", 0).ok, true);
-    expectWin(upgraded, [0, "*", 1, "+", 2, "-", 3]);
+    assert.equal(MK.dispel(upgraded, "sub", 1).ok, true);
+    expectFail(upgraded, [0, "*", 1, "+", 2, "-", 3], "必须使用至少一个原本被封锁的运算符。");
+    expectWin(upgraded, [0, "*", 1, "-", "(", 2, "-", 3, ")"]);
   });
 
   const easy = newRun("war-worm", { cubes: 4, values: [2, 2, 2, 2], enemy: [4] });
@@ -987,9 +1002,10 @@ test("nice cubes skip an enchanted box", () => {
   withCard("the-nice-one", (card) => { card.enchanted = ["div"]; }, () => {
     const run = newRun("the-nice-one", { grant: { div: 1 }, rolls: [face(2)] });
     assert.equal(MK.placeNiceCube(run, "div").ok, true);
-    assert.equal(run.fight.rows.div.boxes[1].enchanted, true);
-    assert.equal(run.fight.rows.div.boxes[1].blocked, false);
-    assert.equal(run.fight.rows.div.boxes[0].blocked, true);
+    assert.equal(run.fight.rows.div.boxes[0].enchanted, true);
+    assert.equal(run.fight.rows.div.boxes[0].blocked, false);
+    assert.equal(run.fight.rows.div.boxes[1].enchanted, false);
+    assert.equal(run.fight.rows.div.boxes[1].blocked, true);
   });
 });
 

@@ -154,6 +154,139 @@ async function assertHintOutsideCard(page) {
   assert.ok(Math.abs(box.q.right - box.art.right) <= 2, "hint is not in the top-right corner");
 }
 
+async function assertRewardCard(page, name) {
+  const handle = await page.waitForSelector(".reward-card");
+  await reveal(page, handle);
+  const info = await page.evaluate(() => {
+    const img = document.querySelector(".reward-card");
+    const r = img.getBoundingClientRect();
+    const buttons = [...document.querySelectorAll("[data-act=up-die], [data-act=up-body], [data-act=up-ops]")].map((b) => {
+      const br = b.getBoundingClientRect();
+      return { left: br.left, top: br.top, right: br.right, bottom: br.bottom, act: b.getAttribute("data-act") };
+    });
+    function hit(xf, yf) {
+      const el = document.elementFromPoint(r.left + r.width * xf, r.top + r.height * yf);
+      if (!el) return "nothing";
+      if (el === img || img.contains(el) || el.contains(img)) return "";
+      return (el.className && String(el.className)) || el.tagName;
+    }
+    return {
+      alt: img.alt,
+      w: r.width,
+      h: r.height,
+      nw: img.naturalWidth,
+      nh: img.naturalHeight,
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      heart: hit(0.06, 0.08),
+      boxes: hit(0.9, 0.36),
+      buttons
+    };
+  });
+  assert.equal(info.alt, name);
+  assert.ok(info.w >= 280, "defeated card is too small to read (" + info.w + ")");
+  assert.ok(Math.abs(info.w / info.h - info.nw / info.nh) < 0.04, "defeated card is cropped");
+  assert.equal(info.heart, "", "the card's left reward is covered by " + info.heart);
+  assert.equal(info.boxes, "", "the card's right reward is covered by " + info.boxes);
+  info.buttons.forEach((b) => {
+    const overlap = b.left < info.right - 1 && b.right > info.left + 1 && b.top < info.bottom - 1 && b.bottom > info.top + 1;
+    assert.equal(overlap, false, b.act + " covers the defeated card");
+  });
+}
+
+async function assertTuck(page, side, name) {
+  const sel = ".tuck-" + side;
+  const handle = await page.waitForSelector(sel + " img");
+  await reveal(page, handle);
+  const geo = await page.evaluate((s) => {
+    const tuck = document.querySelector(s);
+    const img = tuck.querySelector("img");
+    const win = tuck.querySelector("picture").getBoundingClientRect();
+    const player = document.querySelector(".player-card").getBoundingClientRect();
+    const mark = document.querySelector(".qmark");
+    const q = mark ? mark.getBoundingClientRect() : null;
+    return {
+      alt: img.alt,
+      win: { left: win.left, right: win.right, top: win.top, bottom: win.bottom, width: win.width, height: win.height },
+      player: { left: player.left, right: player.right, top: player.top, width: player.width },
+      q: q && { left: q.left, right: q.right, top: q.top, bottom: q.bottom }
+    };
+  }, sel);
+  assert.equal(geo.alt, name);
+  assert.ok(geo.win.height >= 80, side + " tuck is not tall enough to show the reward");
+  if (side === "left") {
+    const visible = Math.min(geo.win.right, geo.player.left) - geo.win.left;
+    assert.ok(geo.win.left < geo.player.left - 8, "left card is not left of the character");
+    assert.ok(visible >= 32, "left card's reward edge is hidden (" + visible + ")");
+    assert.ok(geo.win.right <= geo.player.left + 16, "left card covers the character");
+  } else {
+    const visible = geo.win.right - Math.max(geo.win.left, geo.player.right);
+    assert.ok(geo.win.right > geo.player.right + 8, "right card does not extend past the character");
+    assert.ok(visible >= 32, "right card's reward edge is hidden (" + visible + ")");
+    assert.ok(geo.win.left >= geo.player.right - 16, "right card covers the character");
+  }
+  if (geo.q) {
+    const overlap = geo.win.left < geo.q.right - 0.5 && geo.win.right > geo.q.left + 0.5
+      && geo.win.top < geo.q.bottom - 0.5 && geo.win.bottom > geo.q.top + 0.5;
+    assert.equal(overlap, false, side + " tuck covers the hint");
+  }
+}
+
+async function assertHeartsUncovered(page) {
+  const handle = await page.waitForSelector(".player-card");
+  await reveal(page, handle);
+  const hit = await page.evaluate(() => {
+    const img = document.querySelector(".player-card");
+    const r = img.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width * 0.08, r.top + r.height * 0.08);
+    if (!el) return "nothing";
+    if (el === img || img.contains(el) || el.contains(img)) return "";
+    return (el.className && String(el.className)) || el.tagName;
+  });
+  assert.equal(hit, "", "a tucked card covers the character hearts: " + hit);
+  const scale = await page.$eval(".player-card", (img) => {
+    const box = img.getBoundingClientRect();
+    return { w: box.width, h: box.height, nw: img.naturalWidth, nh: img.naturalHeight };
+  });
+  assert.ok(Math.abs(scale.w / scale.h - scale.nw / scale.nh) < 0.03, "player card is cropped");
+  assert.ok(68 * (scale.w / scale.nw) >= 16, "hearts are not readable beside the tucked cards");
+}
+
+async function assertGainedColumn(page) {
+  const rows = await page.evaluate(() => {
+    return [...document.querySelectorAll(".op-row")].map((row) => {
+      const boxes = [...row.querySelectorAll(".box")].map((b) => {
+        const r = b.getBoundingClientRect();
+        return { x: r.left, w: r.width, h: r.height, cls: b.className, mark: b.querySelector(".mark").textContent.trim(), op: b.getAttribute("data-op") };
+      });
+      return boxes;
+    });
+  });
+  assert.equal(rows.length, 4);
+  rows.forEach((boxes) => {
+    assert.ok(boxes.length >= 2, boxes[0].op);
+    assert.ok(boxes[0].cls.split(/\s+/).includes("home"), boxes[0].op + " lost the character column");
+    assert.ok(boxes[1].cls.split(/\s+/).includes("gained"), boxes[0].op + " has no new column");
+    assert.ok(boxes[1].x >= boxes[0].x + boxes[0].w - 1, boxes[0].op + " new column is not to the right");
+    assert.ok(boxes[0].w >= 44 && boxes[1].w >= 44, boxes[0].op + " column is too small");
+  });
+  const byOp = {};
+  rows.forEach((boxes) => { byOp[boxes[0].op] = boxes; });
+  ["add", "mul", "div"].forEach((op) => {
+    assert.ok(!byOp[op][1].cls.includes("blocked"), op + " gained a block the card did not grant");
+    assert.ok(!byOp[op][1].cls.includes("enchanted"), op + " gained an enchantment the card did not grant");
+  });
+  assert.ok(byOp.sub[1].cls.includes("blocked"), "the inherited subtraction block is not on the new column");
+  assert.equal(byOp.add[0].mark, "2");
+  assert.equal(byOp.mul[0].mark, "3");
+  assert.equal(byOp.div[0].mark, "4");
+  assert.notEqual(byOp.add[1].mark, "2");
+  assert.equal(byOp.sub[1].mark, "×");
+  for (const op of ["add", "sub", "mul", "div"]) await assertBoxesOnScreen(page, op);
+}
+
 async function save(page, fn, ...args) {
   await page.evaluate(fn, ...args);
   await page.reload({ waitUntil: "networkidle0" });
@@ -286,9 +419,9 @@ async function assertExponentRowLocks(page) {
       run.fight.rerollPick = [];
       run.fight.rows = {
         add: { boxes: [cell(), cell()] },
-        sub: { boxes: [cell({ enchanted: true }), cell()] },
-        mul: { boxes: [cell({ blocked: true }), cell()] },
-        div: { boxes: [cell(), cell({ enchanted: true })] }
+        sub: { boxes: [cell(), cell({ enchanted: true })] },
+        mul: { boxes: [cell(), cell({ blocked: true })] },
+        div: { boxes: [cell({ enchanted: true }), cell()] }
       };
       run.ops.add.exp = 2;
       run.ops.sub.exp = 2;
@@ -303,15 +436,16 @@ async function assertExponentRowLocks(page) {
       mul: await readBoxes(page, "mul"),
       div: await readBoxes(page, "div")
     };
-    assert.ok(classSet(before.mul[0].cls).has("blocked"), "needed a blocked box as the lock reference");
-    const lockPaint = { bg: before.mul[0].bg, border: before.mul[0].border, color: before.mul[0].color };
+    assert.ok(classSet(before.mul[1].cls).has("blocked"), "needed a blocked box as the lock reference");
+    const lockPaint = { bg: before.mul[1].bg, border: before.mul[1].border, color: before.mul[1].color };
     assert.notEqual(before.add[0].bg, lockPaint.bg, "an open box already uses the lock fill");
-    assert.ok(classSet(before.sub[0].cls).has("enchanted"));
-    assert.ok(classSet(before.div[1].cls).has("enchanted"));
-    assert.notEqual(before.div[1].border, lockPaint.border, "enchanted box already uses the lock border");
-    assert.equal(before.add[1].mark, "2");
-    assert.equal(before.mul[1].mark, "3");
-    assert.equal(before.div[1].mark, "4");
+    assert.ok(classSet(before.sub[1].cls).has("enchanted"));
+    assert.ok(classSet(before.div[0].cls).has("enchanted"));
+    assert.notEqual(before.div[0].border, lockPaint.border, "enchanted box already uses the lock border");
+    assert.equal(before.add[0].mark, "2");
+    assert.equal(before.add[1].mark, "");
+    assert.equal(before.mul[0].mark, "3");
+    assert.equal(before.div[0].mark, "4");
 
     await dropDie(page, 0, ".box[data-op=add]");
     await dropDie(page, 1, ".box[data-op=sub]");
@@ -321,9 +455,9 @@ async function assertExponentRowLocks(page) {
 
     const pending = await readBoxes(page, "add");
     assert.ok(!classSet(pending[0].cls).has("locked"), "addition locks before the exponent is committed");
-    assert.ok(!classSet(pending[1].cls).has("locked"), "the exponent cell locks before commit");
-    assertPowerCell(pending[1], 2);
-    assert.equal(pending[0].mark, "");
+    assert.ok(!classSet(pending[1].cls).has("locked"), "the gained cell locks before commit");
+    assertPowerCell(pending[0], 2);
+    assert.equal(pending[1].mark, "");
     await clickVisible(page, '[data-act=op][data-op="+"]');
     assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
     assert.equal(await page.$(".error"), null);
@@ -343,23 +477,23 @@ async function assertExponentRowLocks(page) {
     const sub = await readBoxes(page, "sub");
     const mul = await readBoxes(page, "mul");
     const div = await readBoxes(page, "div");
-    assertLockedPaint(add[0], "add cube box after exponent 2", lockPaint);
-    assert.equal(add[0].mark, "×");
-    assertLockedPaint(add[1], "add exponent 2 cell", lockPaint);
-    assertPowerCell(add[1], 2);
-    assertEnchantedOpen(sub[0], "enchanted box beside exponent 2", before.sub[0], lockPaint);
-    assert.equal(sub[0].mark, "");
-    assert.equal(sub[0].clear, "");
-    assertLockedPaint(sub[1], "sub exponent 2 cell", lockPaint);
-    assertPowerCell(sub[1], 2);
-    assertLockedPaint(mul[0], "blocked box stays locked after exponent 3", lockPaint);
-    assert.equal(mul[0].mark, "×");
-    assertLockedPaint(mul[1], "mul exponent 3 cell", lockPaint);
-    assertPowerCell(mul[1], 3);
-    assertLockedPaint(div[0], "div cube box after exponent 4", lockPaint);
-    assert.equal(div[0].mark, "×");
-    assertEnchantedOpen(div[1], "enchanted exponent 4 cell", before.div[1], lockPaint);
-    assertPowerCell(div[1], 4);
+    assertLockedPaint(add[1], "add gained box after exponent 2", lockPaint);
+    assert.equal(add[1].mark, "×");
+    assertLockedPaint(add[0], "add exponent 2 cell", lockPaint);
+    assertPowerCell(add[0], 2);
+    assertEnchantedOpen(sub[1], "enchanted gained box beside exponent 2", before.sub[1], lockPaint);
+    assert.equal(sub[1].mark, "");
+    assert.equal(sub[1].clear, "");
+    assertLockedPaint(sub[0], "sub exponent 2 cell", lockPaint);
+    assertPowerCell(sub[0], 2);
+    assertLockedPaint(mul[1], "blocked gained box stays locked after exponent 3", lockPaint);
+    assert.equal(mul[1].mark, "×");
+    assertLockedPaint(mul[0], "mul exponent 3 cell", lockPaint);
+    assertPowerCell(mul[0], 3);
+    assertLockedPaint(div[1], "div gained box after exponent 4", lockPaint);
+    assert.equal(div[1].mark, "×");
+    assertEnchantedOpen(div[0], "enchanted exponent 4 cell", before.div[0], lockPaint);
+    assertPowerCell(div[0], 4);
 
     for (const op of ["add", "sub", "mul", "div"]) await assertBoxesOnScreen(page, op);
     await fits(page);
@@ -367,14 +501,14 @@ async function assertExponentRowLocks(page) {
     await clickVisible(page, '[data-act=clear-exp][data-op=add]');
     const cleared = await readBoxes(page, "add");
     assert.ok(!classSet(cleared[0].cls).has("locked"), "removing the exponent left the row locked");
-    assert.ok(!classSet(cleared[1].cls).has("locked"), "removing the exponent left the exponent cell locked");
-    assert.equal(cleared[0].mark, "");
-    assert.equal(cleared[1].mark, "2");
-    assert.equal(cleared[1].clear, "");
+    assert.ok(!classSet(cleared[1].cls).has("locked"), "removing the exponent left the gained cell locked");
+    assert.equal(cleared[0].mark, "2");
+    assert.equal(cleared[1].mark, "");
+    assert.equal(cleared[0].clear, "");
     assert.equal(cleared[0].bg, before.add[0].bg);
     const still = await readBoxes(page, "div");
-    assertLockedPaint(still[0], "another row stays locked", lockPaint);
-    assertEnchantedOpen(still[1], "enchanted exponent 4 cell", before.div[1], lockPaint);
+    assertLockedPaint(still[1], "another row stays locked", lockPaint);
+    assertEnchantedOpen(still[0], "enchanted exponent 4 cell", before.div[0], lockPaint);
   } finally {
     await page.evaluate((raw) => localStorage.setItem("mk-spellblade-run", raw), snapshot);
     await page.reload({ waitUntil: "networkidle0" });
@@ -575,11 +709,14 @@ async function play(page) {
   await page.waitForSelector("[data-act=up-die]");
   assert.match(await text(page), /击败了 Silent Knight/);
   assert.equal(await page.$('img[alt="Make Camp"]'), null);
+  await assertRewardCard(page, "Silent Knight");
   assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), true);
   assert.equal(await page.$("[data-act=up-op]"), null);
   assert.equal(await page.$eval("[data-act=up-ops]", (n) => n.disabled), false);
   await clickVisible(page, "[data-act=up-die]");
   await page.waitForSelector("[data-act=choose]");
+  assert.equal(await page.$(".tuck-left"), null);
+  assert.equal(await page.$(".tuck-right"), null);
   const picks = await page.$$("[data-act=choose]");
   assert.equal(picks.length, 2);
   await fits(page);
@@ -594,7 +731,11 @@ async function play(page) {
   await clickVisible(page, "[data-act=solve]");
   await page.waitForSelector("[data-act=up-body]");
   assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), false);
+  await assertRewardCard(page, "The Grey");
   await clickVisible(page, "[data-act=up-body]");
+  await assertTuck(page, "left", "The Grey");
+  assert.equal(await page.$(".tuck-right"), null);
+  await assertHeartsUncovered(page);
 
   await save(page, () => {
     const saved = JSON.parse(localStorage.getItem("mk-spellblade-run"));
@@ -622,6 +763,7 @@ async function play(page) {
   await page.waitForSelector("[data-act=up-ops]");
   assert.match(await text(page), /右侧一次收下整列/);
   assert.match(await text(page), /− \+1封锁/);
+  await assertRewardCard(page, "The Grey");
   const beforeOps = await page.evaluate(() => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
     return { hp: run.hp, cubes: run.actionCubes, add: run.ops.add.boxes.length, sub: run.ops.sub.boxes.length };
@@ -636,8 +778,9 @@ async function play(page) {
       sub: run.ops.sub.boxes.length,
       mul: run.ops.mul.boxes.length,
       div: run.ops.div.boxes.length,
-      subBlocked: run.ops.sub.boxes[0].inheritedBlock,
-      addBlocked: run.ops.add.boxes[0].inheritedBlock
+      subBlocked: run.ops.sub.boxes[run.ops.sub.boxes.length - 1].inheritedBlock,
+      addBlocked: run.ops.add.boxes[run.ops.add.boxes.length - 1].inheritedBlock,
+      homeBlocked: !!run.ops.sub.boxes[0].inheritedBlock
     };
   });
   assert.equal(afterOps.hp, beforeOps.hp);
@@ -648,6 +791,14 @@ async function play(page) {
   assert.equal(afterOps.div, beforeOps.add + 1);
   assert.equal(afterOps.subBlocked, true);
   assert.equal(afterOps.addBlocked, false);
+  assert.equal(afterOps.homeBlocked, false);
+  await page.waitForSelector(".tuck-right");
+  await assertTuck(page, "left", "The Grey");
+  await assertTuck(page, "right", "The Grey");
+  await assertHeartsUncovered(page);
+  await assertHintOutsideCard(page);
+  await assertGainedColumn(page);
+  await fits(page);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
@@ -713,8 +864,8 @@ async function play(page) {
     run.fight.awaiting = null;
     run.fight.expr = [];
     run.fight.rerollPick = [];
-    if (run.ops.add.boxes.length < 2) run.ops.add.boxes.unshift({ enchanted: false });
-    if (!run.fight.rows.add.boxes[1]) run.fight.rows.add.boxes.unshift({ blocked: true, enchanted: false, dispelled: false, holdsExponent: false });
+    if (run.ops.add.boxes.length < 2) run.ops.add.boxes.push({ enchanted: false });
+    if (!run.fight.rows.add.boxes[1]) run.fight.rows.add.boxes.push({ blocked: true, enchanted: false, dispelled: false, holdsExponent: false });
     localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
   });
   await clickVisible(page, '[data-act=pick-op][data-op=add]');

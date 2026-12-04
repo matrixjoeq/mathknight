@@ -370,27 +370,25 @@
     var prevText = prev ? (prev.ok ? "这一步目前等于 " + prev.value : prev.error) : "把骰子拖进算式。点一下骰子是选中重掷，拖动才放进算式。";
     var opsHtml = OPS.map(function (op) {
       var boxes = fight.rows[op].boxes.map(function (b, i) {
-        var last = i === fight.rows[op].boxes.length - 1;
+        var home = i === 0;
         /* The row locks after the exponent's step is committed. Enchanted boxes stay open. */
         var visuallyLocked = MK.rowExponentCommitted(fight, op) && !b.enchanted;
-        var cls = "box";
+        var cls = "box" + (home ? " home" : " gained");
         if (b.enchanted) cls += " enchanted";
         if (b.blocked && !b.dispelled) cls += " blocked";
         if (b.dispelled) cls += " dispelled";
         if (b.holdsExponent) cls += " exponent";
         if (visuallyLocked) cls += " locked";
-        var mark = i === boxesWait(fight, op) - 1 || last ? run.ops[op].exp : "";
-        if (!last) mark = "";
-        else mark = run.ops[op].exp;
+        var mark = home ? String(run.ops[op].exp) : "";
         var x = b.blocked && !b.dispelled ? "×" : mark;
-        if (visuallyLocked && !last) x = "×";
+        if (visuallyLocked && !home) x = "×";
         var extra = "";
         if (run.version === "spell" && b.blocked && !b.dispelled) {
           extra = '<button type="button" class="tiny" data-act="dispel" data-op="' + op + '" data-i="' + i + '">驱散</button>';
         } else if (b.dispelled) {
           extra = '<button type="button" class="tiny" data-act="undispel" data-op="' + op + '" data-i="' + i + '">收回</button>';
         }
-        var expBtn = fight.exponents[op] && i === fight.rows[op].boxes.length - 1
+        var expBtn = fight.exponents[op] && home
           ? '<button type="button" class="tiny" data-act="clear-exp" data-op="' + op + '">取下</button>' : "";
         return '<div class="' + cls + '" data-drop="exponent" data-op="' + op + '"><span class="mark">' + x + "</span>" + extra + expBtn + "</div>";
       }).join("");
@@ -469,18 +467,40 @@
       "</section></div>" + hintModal(card) + "</main>";
   }
 
-  function boxesWait() { return 0; }
-
   function enemyDiceText(fight) {
     if (fight.level === 1) return "敌人骰 " + fight.enemyDice.join("");
     return "敌人骰 " + fight.enemyDice.join(" 与 ") + "，拼成 " + fight.enemyBase;
   }
 
-  function topStats() {
-    var elapsed = dur(Date.now() - run.startedAt);
+  function tuckedCards(side) {
+    return (run.upgrades || []).filter(function (item) {
+      if (!item || !item.cardId) return false;
+      return (side === "left" && item.type === "body") || (side === "right" && item.type === "ops");
+    });
+  }
+
+  function tuckHtml(side) {
+    var list = tuckedCards(side);
+    if (!list.length) return "";
+    var cards = list.map(function (item) {
+      var c = MK.cardOf(item.cardId);
+      if (!c) return "";
+      return cardImg(c.file, c.name, "tuck-card");
+    }).join("");
+    return '<div class="tuck tuck-' + side + '">' + cards + "</div>";
+  }
+
+  function playerStage() {
     var hearts = run.playerHearts || 3;
     var file = run.playerFile || "page-01-card-01.png";
-    return '<div class="topbar">' + cardImg(file, hearts + " 心玩家", "player-card") +
+    return '<div class="player-stage">' + tuckHtml("left") +
+      '<div class="player-frame">' + cardImg(file, hearts + " 心玩家", "player-card") + "</div>" +
+      tuckHtml("right") + "</div>";
+  }
+
+  function topStats() {
+    var elapsed = dur(Date.now() - run.startedAt);
+    return '<div class="topbar">' + playerStage() +
       '<span class="stat">' + esc(VER[run.version]) + " · " + esc(DIF[run.difficulty]) + "</span>" +
       "<span class=\"stat\">生命 <b>" + run.hp + "</b></span>" +
       "<span class=\"stat\">行动 <b>" + run.actionCubes + "</b></span>" +
@@ -537,11 +557,12 @@
     var opsFull = OPS.every(function (op) { return run.ops[op].boxes.length >= 7; });
     app.innerHTML = banner() + '<main class="shell">' + topStats() + camp +
       '<section class="panel"><h2>击败了 ' + esc(card.name) + "</h2><p>" + lines.join("") + " 现在生命 " + run.hp + "。</p>" +
+      '<div class="reward-show">' + cardImg(card.file, card.name, "reward-card") + "</div>" +
       "<h3>三选一</h3><div class=\"actions\">" +
       '<button type="button" class="btn" data-act="up-die"' + (run.diceCount >= limits.dice ? " disabled" : "") + ">放弃这张牌，换一颗骰子</button>" +
       '<button type="button" class="btn" data-act="up-body"' + (bodyDisabled ? " disabled" : "") + ">" + esc(bodyLabel) + "</button>" +
       '<button type="button" class="btn" data-act="up-ops"' + (opsFull ? " disabled" : "") + ">右侧全部收下</button>" +
-      "</div><p class=\"tiny\">右侧一次收下整列：" + esc(rightBits) + "。封锁和附魔留在新格子上，之后每场都在。</p></section></main>";
+      "</div><p class=\"tiny\">看这张牌再选。放弃它换一颗骰子。左侧的心和方块一次收下。右侧一次收下整列：" + esc(rightBits) + "。封锁和附魔只留在新的那一列，之后每场都在。</p></section></main>";
   }
 
   function renderEnd() {
