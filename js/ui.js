@@ -164,6 +164,8 @@
     if (name === "close-hint") { hintOpen = false; render(); return; }
     if (name === "solve") return apply(MK.commitSolve(run));
     if (name === "step") return apply(MK.commitStep(run));
+    if (name === "undo") return apply(MK.undoAction(run));
+    if (name === "use-save") return apply(MK.insertSaved(run, Number(el.getAttribute("data-i"))));
     if (name === "clear") return apply(MK.clearExpr(run));
     if (name === "op") return apply(MK.insertOp(run, el.getAttribute("data-op")));
     if (name === "paren") return apply(MK.insertParen(run, el.getAttribute("data-p")));
@@ -363,15 +365,26 @@
     if (fight.root) {
       diceHtml += pipDie(fight.root.value, 'data-drag="die" data-id="root" class="virtual"', false).replace('class="die', 'class="die virtual');
     }
+    var cubes = MK.placedCubes(fight);
     var steps = fight.steps.map(function (s, idx) {
-      return '<div class="step">第 ' + (idx + 1) + " 步 = " + s.value + "</div>";
+      var uses = s.ops && (s.ops.add + s.ops.sub + s.ops.mul + s.ops.div);
+      var kind = uses ? " · 黄方块" : (s.exponent ? " · 指数" : "");
+      var label = s.text ? s.text + " = " + s.value : String(s.value);
+      return '<div class="step">第 ' + (idx + 1) + " 步 · " + esc(label) + kind + "</div>";
     }).join("");
+    var saves = "";
+    if (card.condition !== "chain" && card.condition !== "mirror") {
+      saves = fight.steps.map(function (s, idx) {
+        return '<button type="button" class="btn" data-act="use-save" data-i="' + idx + '">用 ' + s.value + "</button>";
+      }).join("");
+    }
     var prev = MK.preview(run);
     var prevText = prev ? (prev.ok ? "这一步目前等于 " + prev.value : prev.error) : "把骰子拖进算式。点一下骰子是选中重掷，拖动才放进算式。";
     var opsHtml = OPS.map(function (op) {
       var boxes = fight.rows[op].boxes.map(function (b, i) {
         var home = i === 0;
-        /* The row locks after the exponent's step is committed. Enchanted boxes stay open. */
+        var hasCube = cubes[op].indexOf(i) >= 0;
+        /* The row locks after the exponent action is committed. Enchanted boxes stay open. */
         var visuallyLocked = MK.rowExponentCommitted(fight, op) && !b.enchanted;
         var cls = "box" + (home ? " home" : " gained");
         if (b.enchanted) cls += " enchanted";
@@ -379,6 +392,7 @@
         if (b.dispelled) cls += " dispelled";
         if (b.holdsExponent) cls += " exponent";
         if (visuallyLocked) cls += " locked";
+        if (hasCube) cls += " has-cube";
         var mark = home ? String(run.ops[op].exp) : "";
         var x = b.blocked && !b.dispelled ? "×" : mark;
         if (visuallyLocked && !home) x = "×";
@@ -390,7 +404,8 @@
         }
         var expBtn = fight.exponents[op] && home
           ? '<button type="button" class="tiny" data-act="clear-exp" data-op="' + op + '">取下</button>' : "";
-        return '<div class="' + cls + '" data-drop="exponent" data-op="' + op + '"><span class="mark">' + x + "</span>" + extra + expBtn + "</div>";
+        var cubeMark = hasCube ? '<i class="cube" aria-label="行动方块"></i>' : "";
+        return '<div class="' + cls + '" data-drop="exponent" data-op="' + op + '"><span class="mark">' + x + "</span>" + cubeMark + extra + expBtn + "</div>";
       }).join("");
       var nice = fight.awaiting === "nice"
         ? '<button type="button" class="btn" data-act="nice" data-op="' + op + '">放红方块</button>' : "";
@@ -429,8 +444,9 @@
         reroll = cer + '<button type="button" class="btn" data-act="reroll">重掷所选（' + gate.cost + " 生命" + (gate.single ? "，仅一颗" : "") + "）</button>";
       }
     }
-    var chainBtn = (card.condition === "chain" || card.condition === "mirror")
-      ? '<button type="button" class="btn" data-act="step">确认这一步</button>' : "";
+    var undoBtn = fight.steps.length
+      ? '<button type="button" class="btn" data-act="undo">撤销上一步</button>' : "";
+    var chainBtn = '<button type="button" class="btn" data-act="step">确认这一步</button>';
     var niceGo = fight.awaiting === "nice"
       ? '<button type="button" class="btn primary" data-act="nice-go">放好了，掷骰（还剩 ' + fight.niceLeft + "）</button>" : "";
     var mirrorWell = fight.awaiting === "mirror"
@@ -457,10 +473,11 @@
       '<div class="actions"><button type="button" class="btn" data-act="paren" data-p="(">(</button>' +
       '<button type="button" class="btn" data-act="paren" data-p=")">)</button>' +
       '<button type="button" class="btn" data-act="del">退格</button>' +
-      '<button type="button" class="btn" data-act="clear">清空</button>' + chainBtn +
+      '<button type="button" class="btn" data-act="clear">清空</button>' + undoBtn + chainBtn +
       '<button type="button" class="btn primary" data-act="solve">结算击败</button></div>' +
+      (saves ? '<div class="actions">' + saves + "</div>" : "") +
       "<h3>运算符</h3><div class=\"op-board\">" + opsHtml + "</div>" +
-      '<p class="tiny">蓝按钮把运算符加到算式末尾。骰子放上指数后，同一条算式仍可使用该运算符。这一步确认后整行才锁住，附魔格除外。</p>' +
+      '<p class="tiny">先确认这一步，再放下一个运算。指数不占黄方块，确认后那一行锁住，附魔格除外。已经放下的方块留在原格。撤销上一步和清空都不消耗生命。</p>' +
       spells +
       '<div class="actions">' + niceGo + reroll +
       '<button type="button" class="btn ghost" data-act="abandon">放弃这局</button></div>' +

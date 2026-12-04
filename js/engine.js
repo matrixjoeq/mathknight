@@ -563,21 +563,14 @@
     return { ok: true };
   }
 
-  /* An exponent sits on the die. It does not take a yellow cube.
-     The row locks only after a step that used that exponent is committed. */
+  /* An exponent is its own committed action. It does not take a yellow cube.
+     Operators in the same action are not treated as happening before that exponent.
+     The row locks only after the exponent action is committed. */
   function boxAcceptsCube(box, rowLocked) {
     if (box.blocked && !box.dispelled) return false;
     if (box.enchanted) return true;
     if (rowLocked) return false;
     return true;
-  }
-
-  function usableBoxes(fight, op, rowLocked) {
-    var n = 0;
-    fight.rows[op].boxes.forEach(function (b) {
-      if (boxAcceptsCube(b, rowLocked)) n++;
-    });
-    return n;
   }
 
   function stepUsesExponent(tokens, op) {
@@ -599,18 +592,61 @@
     });
   }
 
-  function blankUses() {
-    return { add: 0, sub: 0, mul: 0, div: 0 };
+  function limitError(op) {
+    return { ok: false, error: "运算符 " + Cards.OP_LABEL[op] + " 的可用次数不够。" };
   }
 
-  function useLimitError(fight, beforeUse, afterUse) {
-    for (var oi = 0; oi < OPS.length; oi++) {
-      var op = OPS[oi];
-      if (beforeUse[op] > usableBoxes(fight, op, false) || afterUse[op] > usableBoxes(fight, op, true)) {
-        return { ok: false, error: "运算符 " + Cards.OP_LABEL[op] + " 的可用次数不够。" };
-      }
+  /* Place each operator cube when that action is committed.
+     An exponent in the same action locks its row for those cubes. */
+  function nextOpenBox(fight, op, rowLocked, occupied) {
+    var boxes = fight.rows[op].boxes;
+    for (var i = 0; i < boxes.length; i++) {
+      if (occupied[i]) continue;
+      if (!boxAcceptsCube(boxes[i], rowLocked)) continue;
+      return i;
     }
-    return null;
+    return -1;
+  }
+
+  function placeAll(fight, stepLists) {
+    var occupied = { add: {}, sub: {}, mul: {}, div: {} };
+    var locked = { add: false, sub: false, mul: false, div: false };
+    var placements = [];
+    for (var s = 0; s < stepLists.length; s++) {
+      var tokens = stepLists[s];
+      var ev = evalTokens(tokens);
+      if (!ev.ok) return ev;
+      for (var oi = 0; oi < OPS.length; oi++) {
+        var op = OPS[oi];
+        var seeLocked = locked[op] || stepUsesExponent(tokens, op);
+        for (var k = 0; k < ev.ops[op]; k++) {
+          var idx = nextOpenBox(fight, op, seeLocked, occupied[op]);
+          if (idx < 0) return limitError(op);
+          occupied[op][idx] = true;
+          placements.push({ op: op, index: idx });
+        }
+      }
+      noteExponentLock(tokens, locked);
+    }
+    return { ok: true, placements: placements };
+  }
+
+  function placedCubes(fight) {
+    var lists = (fight.steps || []).map(function (s) { return s.tokens; });
+    var placed = placeAll(fight, lists);
+    var out = { add: [], sub: [], mul: [], div: [] };
+    if (!placed.ok) return out;
+    placed.placements.forEach(function (p) { out[p.op].push(p.index); });
+    return out;
+  }
+
+  function hitDispelled(fight, placements) {
+    for (var i = 0; i < placements.length; i++) {
+      var p = placements[i];
+      var box = fight.rows[p.op].boxes[p.index];
+      if (box && box.blocked && box.dispelled) return true;
+    }
+    return false;
   }
 
   /* A chain step may group one equation. It may not fold a bracketed
@@ -637,19 +673,6 @@
       }
     }
     return null;
-  }
-
-  /* Yellow cubes fill open boxes from the left, skipping boxes that are still blocked. */
-  function cubeLandsOnDispelledBlock(fight, op, count, rowLocked) {
-    if (count <= 0) return false;
-    var left = count;
-    var boxes = fight.rows[op].boxes;
-    for (var i = 0; i < boxes.length && left > 0; i++) {
-      if (!boxAcceptsCube(boxes[i], rowLocked)) continue;
-      if (boxes[i].blocked && boxes[i].dispelled) return true;
-      left--;
-    }
-    return false;
   }
 
   function evalTokens(tokens) {
@@ -724,14 +747,53 @@
     return steps;
   }
 
+  function isChain(card) {
+    return card && (card.condition === "chain" || card.condition === "mirror");
+  }
+
+  function exponentOnly(tokens) {
+    if (tokens.length !== 1) return false;
+    var tok = tokens[0];
+    return tok.t === "num" && !!tok.exp && !tok.virtual && !tok.carry;
+  }
+
+  function opTotalOf(ops) {
+    return ops.add + ops.sub + ops.mul + ops.div;
+  }
+
+  function formatTokens(tokens) {
+    var map = { "+": "+", "-": "−", "*": "×", "/": "÷" };
+    return tokens.map(function (tok) {
+      if (tok.t === "num" && tok.carry) return "[" + tok.value + "]";
+      if (tok.t === "num") return tok.exp ? tok.value + "^" + tok.exp : String(tok.value);
+      if (tok.t === "op") return map[tok.op] || tok.op;
+      if (tok.t === "lp") return "(";
+      if (tok.t === "rp") return ")";
+      return "";
+    }).join(" ");
+  }
+
+  function duplicateDice(stepLists) {
+    var seen = {};
+    for (var s = 0; s < stepLists.length; s++) {
+      var ev = evalTokens(stepLists[s]);
+      if (!ev.ok) return ev;
+      for (var i = 0; i < ev.diceIds.length; i++) {
+        var id = ev.diceIds[i];
+        if (seen[id]) return { ok: false, error: "同一颗骰子用了两次。" };
+        seen[id] = true;
+      }
+    }
+    return null;
+  }
+
   function commitStep(run) {
     var fight = run.fight;
+    if (!fight) return { ok: false, error: "没有进行中的战斗。" };
     var card = cardOf(fight.cardId);
-    if (!fight || (card.condition !== "chain" && card.condition !== "mirror")) {
-      return { ok: false, error: "这场战斗不是链式计算。" };
-    }
     if (fight.awaiting) return { ok: false, error: "先完成当前步骤。" };
     var expr = fight.expr;
+    var chain = isChain(card);
     if (!expr.length || (expr.length === 1 && expr[0].carry)) {
       return { ok: false, error: "先接上运算和骰子。" };
     }
@@ -745,29 +807,66 @@
     }
     var ev = evalTokens(expr);
     if (!ev.ok) return ev;
+    if (!exponentOnly(expr) && opTotalOf(ev.ops) === 0) {
+      return { ok: false, error: "先放上指数，或接上运算。" };
+    }
     var lists = [];
     for (var s = 0; s < fight.steps.length; s++) lists.push(fight.steps[s].tokens);
     lists.push(expr);
-    var beforeUse = blankUses();
-    var afterUse = blankUses();
-    var rowLocked = { add: false, sub: false, mul: false, div: false };
-    for (var n = 0; n < lists.length; n++) {
-      var evs = n === lists.length - 1 ? ev : evalTokens(lists[n]);
-      if (!evs.ok) return evs;
-      OPS.forEach(function (op) {
-        if (rowLocked[op]) afterUse[op] += evs.ops[op];
-        else beforeUse[op] += evs.ops[op];
-      });
-      noteExponentLock(lists[n], rowLocked);
-    }
-    var limited = useLimitError(fight, beforeUse, afterUse);
-    if (limited) return limited;
     var bracket = chainBracketError(card, lists);
     if (bracket) return bracket;
-    fight.steps = fight.steps.concat([{ tokens: expr.slice(), value: ev.value }]);
-    fight.expr = [{ t: "num", value: ev.value, carry: true }];
-    fight.caret = 1;
+    var dup = duplicateDice(lists);
+    if (dup) return dup;
+    var placed = placeAll(fight, lists);
+    if (!placed.ok) return placed;
+    var exponent = false;
+    OPS.forEach(function (op) { if (stepUsesExponent(expr, op)) exponent = true; });
+    fight.steps = fight.steps.concat([{
+      tokens: expr.slice(),
+      value: ev.value,
+      text: formatTokens(expr),
+      ops: ev.ops,
+      exponent: exponent
+    }]);
+    if (chain) {
+      fight.expr = [{ t: "num", value: ev.value, carry: true }];
+      fight.caret = 1;
+    } else {
+      fight.expr = [];
+      fight.caret = 0;
+    }
     return { ok: true, value: ev.value };
+  }
+
+  function undoAction(run) {
+    var fight = run.fight;
+    if (!fight || !fight.steps.length) return { ok: false, error: "没有可撤销的行动。" };
+    var card = cardOf(fight.cardId);
+    fight.steps.pop();
+    if (isChain(card)) {
+      var expect = null;
+      if (fight.steps.length) expect = fight.steps[fight.steps.length - 1].value;
+      else if (card.condition === "mirror" && fight.mirrorDieId) expect = chainStartOf(fight, card);
+      if (expect == null) {
+        if (fight.expr[0] && fight.expr[0].carry) fight.expr.shift();
+      } else if (!fight.expr[0] || !fight.expr[0].carry) {
+        fight.expr.unshift({ t: "num", value: expect, carry: true });
+      } else {
+        fight.expr[0].value = expect;
+      }
+      fight.caret = fight.expr.length;
+    }
+    return { ok: true };
+  }
+
+  function insertSaved(run, index) {
+    var fight = run.fight;
+    if (!fight) return { ok: false, error: "没有进行中的战斗。" };
+    var card = cardOf(fight.cardId);
+    if (isChain(card)) return { ok: false, error: "这场必须链式计算，不能把旁边的结果塞进同一步。" };
+    var step = fight.steps[index];
+    if (!step) return { ok: false, error: "没有这个结果。" };
+    return insertToken(run, { t: "num", value: step.value, saved: true, step: index }, fight.expr.length);
   }
 
   function validate(run) {
@@ -782,9 +881,6 @@
     var carry = null;
     var wentNegative = false;
     var ops = { add: 0, sub: 0, mul: 0, div: 0 };
-    var beforeUse = blankUses();
-    var afterUse = blankUses();
-    var rowLocked = { add: false, sub: false, mul: false, div: false };
     var used = [];
     var last = null;
     for (var s = 0; s < steps.length; s++) {
@@ -799,13 +895,11 @@
       }
       var ev = evalTokens(tokens);
       if (!ev.ok) return ev;
+      if (!exponentOnly(tokens) && opTotalOf(ev.ops) === 0 && steps.length > 1) {
+        return { ok: false, error: "先放上指数，或接上运算。" };
+      }
       if (ev.wentNegative) wentNegative = true;
-      OPS.forEach(function (op) {
-        ops[op] += ev.ops[op];
-        if (rowLocked[op]) afterUse[op] += ev.ops[op];
-        else beforeUse[op] += ev.ops[op];
-      });
-      noteExponentLock(tokens, rowLocked);
+      OPS.forEach(function (op) { ops[op] += ev.ops[op]; });
       ev.diceIds.forEach(function (id) { used.push(id); });
       carry = ev.value;
       last = ev.value;
@@ -845,10 +939,10 @@
     for (var idKey in expDie) {
       if (!fight.exponents[expDie[idKey].expOp]) return { ok: false, error: "指数没有对应的运算符格。" };
     }
-    var limited = useLimitError(fight, beforeUse, afterUse);
-    if (limited) return limited;
     var bracket = chainBracketError(card, steps);
     if (bracket) return bracket;
+    var placed = placeAll(fight, steps);
+    if (!placed.ok) return placed;
     var opTotal = ops.add + ops.sub + ops.mul + ops.div;
     var dispels = dispelCount(fight);
     if (opTotal + dispels > run.actionCubes) return { ok: false, error: "行动方块不够。" };
@@ -881,13 +975,8 @@
     }
     if (card.condition === "no-negative" && wentNegative) return { ok: false, error: "出现了负数。" };
     if (card.condition === "must-negative" && !wentNegative) return { ok: false, error: "算式里必须出现一个负数。" };
-    if (card.condition === "must-blocked") {
-      var usedBlocked = false;
-      OPS.forEach(function (op) {
-        if (cubeLandsOnDispelledBlock(fight, op, beforeUse[op], false)) usedBlocked = true;
-        if (cubeLandsOnDispelledBlock(fight, op, afterUse[op], true)) usedBlocked = true;
-      });
-      if (!usedBlocked) return { ok: false, error: "必须使用至少一个原本被封锁的运算符。" };
+    if (card.condition === "must-blocked" && !hitDispelled(fight, placed.placements)) {
+      return { ok: false, error: "必须使用至少一个原本被封锁的运算符。" };
     }
     var goal = goalOf(fight, card);
     if (last !== goal) return { ok: false, error: "结果是 " + last + "，目标是 " + goal + "。" };
@@ -1252,6 +1341,9 @@
     validate: validate,
     commitSolve: commitSolve,
     commitStep: commitStep,
+    undoAction: undoAction,
+    insertSaved: insertSaved,
+    placedCubes: placedCubes,
     reroll: reroll,
     canReroll: canReroll,
     vanish: vanish,

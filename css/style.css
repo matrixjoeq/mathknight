@@ -271,6 +271,7 @@ picture { display: block; max-width: 100%; }
   font-size: 1.4rem;
 }
 .box {
+  position: relative;
   width: 52px;
   min-height: 52px;
   border-radius: 10px;
@@ -279,6 +280,16 @@ picture { display: block; max-width: 100%; }
   place-items: center;
   color: var(--dim);
   background: rgba(255, 255, 255, 0.03);
+}
+.box .cube {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: #f0c14a;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.28);
 }
 .box.enchanted { border-color: var(--gold); box-shadow: inset 0 0 0 2px rgba(228, 194, 122, 0.35); }
 .box.dispelled { background: rgba(47, 111, 190, 0.35); }

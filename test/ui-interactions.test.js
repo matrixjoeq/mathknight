@@ -407,7 +407,7 @@ async function assertExponentRowLocks(page) {
       run.screen = "fight";
       run.outcome = null;
       run.resolution = null;
-      run.fight.cardId = "forgotten-duellist";
+      run.fight.cardId = "the-grey";
       run.fight.awaiting = null;
       run.fight.expr = [];
       run.fight.steps = [];
@@ -463,14 +463,10 @@ async function assertExponentRowLocks(page) {
     assert.equal(await page.$(".error"), null);
     await clickVisible(page, "[data-act=del]");
 
-    await dropDie(page, 0, ".expr");
-    await clickVisible(page, '[data-act=op][data-op="/"]');
-    await dropDie(page, 1, ".expr");
-    await clickVisible(page, '[data-act=op][data-op="+"]');
-    await dropDie(page, 2, ".expr");
-    await clickVisible(page, '[data-act=op][data-op="-"]');
-    await dropDie(page, 3, ".expr");
-    await clickVisible(page, "[data-act=step]");
+    for (let i = 0; i < 4; i++) {
+      await dropDie(page, i, ".expr");
+      await clickVisible(page, "[data-act=step]");
+    }
     assert.match(await text(page), /第 1 步/);
 
     const add = await readBoxes(page, "add");
@@ -516,7 +512,7 @@ async function assertExponentRowLocks(page) {
   }
 }
 
-/* 3^2/(1+2) on a normal enemy: the addition-row exponent must not reject +. */
+/* 3^2/(1+2) is legal only when the addition is committed before the exponent. */
 async function assertExponentSameExpression(page) {
   const snapshot = await page.evaluate(() => localStorage.getItem("mk-spellblade-run"));
   try {
@@ -527,6 +523,7 @@ async function assertExponentSameExpression(page) {
       run.resolution = null;
       run.choice = null;
       run.version = "base";
+      run.hp = 3;
       run.fight.cardId = "the-grey";
       run.fight.awaiting = null;
       run.fight.level = 1;
@@ -563,16 +560,45 @@ async function assertExponentSameExpression(page) {
     await clickVisible(page, '[data-act=paren][data-p="("]');
     await dropDie(page, 1, ".expr");
     await clickVisible(page, '[data-act=op][data-op="+"]');
-    assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
-    assert.equal(await page.$(".error"), null);
-    const still = await readBoxes(page, "add");
-    assert.ok(!classSet(still[0].cls).has("locked"), "addition locked while the expression was still open");
     await dropDie(page, 2, ".expr");
     await clickVisible(page, '[data-act=paren][data-p=")"]');
     await clickVisible(page, "[data-act=solve]");
     const early = await page.$eval(".error", (n) => n.textContent);
-    assert.match(early, /至少要使用 4 颗骰子/);
-    assert.doesNotMatch(early, /可用次数/);
+    assert.match(early, /可用次数/);
+    await clickVisible(page, "[data-act=clear]");
+
+    await dropDie(page, 1, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    await dropDie(page, 2, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /第 1 步 · 1 \+ 2 = 3 · 黄方块/);
+    const hp = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp);
+    await clickVisible(page, "[data-act=undo]");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp), hp);
+    assert.doesNotMatch(await text(page), /第 1 步/);
+    await dropDie(page, 1, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    await dropDie(page, 2, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.equal(await page.$$eval('.box[data-op=add] .cube', (nodes) => nodes.length), 1);
+
+    await dropDie(page, 0, '[data-drop=exponent][data-op=add]');
+    await dropDie(page, 0, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /3\^2 = 9 · 指数/);
+    const locked = await readBoxes(page, "add");
+    assert.ok(classSet(locked[0].cls).has("locked"), "addition did not lock after the exponent");
+    assert.equal(await page.$$eval('.box[data-op=add] .cube', (nodes) => nodes.length), 1);
+
+    await clickVisible(page, '[data-act=use-save][data-i="1"]');
+    await clickVisible(page, '[data-act=op][data-op="/"]');
+    await clickVisible(page, '[data-act=use-save][data-i="0"]');
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /9 ÷ 3 = 3 · 黄方块/);
+    assert.equal(await page.$$eval('.box[data-op=div] .cube', (nodes) => nodes.length), 1);
+    await clickVisible(page, "[data-act=solve]");
+    assert.match(await page.$eval(".error", (n) => n.textContent), /至少要使用 4 颗骰子/);
+    await clickVisible(page, '[data-act=use-save][data-i="2"]');
     await clickVisible(page, '[data-act=op][data-op="*"]');
     await dropDie(page, 3, ".expr");
     await clickVisible(page, "[data-act=solve]");
