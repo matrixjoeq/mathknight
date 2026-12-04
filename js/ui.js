@@ -27,6 +27,16 @@
     });
   }
 
+  /* WebP is what GitHub Pages serves as image/webp. The img src stays PNG so a
+     browser that skips WebP still shows the card. */
+  function cardImg(file, alt, className, style) {
+    var png = "assets/cards/" + file;
+    var webp = png.replace(/\.png$/i, ".webp");
+    var cls = className ? ' class="' + className + '"' : "";
+    var st = style ? ' style="' + style + '"' : "";
+    return '<picture><source type="image/webp" srcset="' + webp + '"><img alt="' + esc(alt) + '" src="' + png + '"' + cls + st + "></picture>";
+  }
+
   function loadRun() {
     try {
       var raw = localStorage.getItem(RUN_KEY);
@@ -427,7 +437,7 @@
     if (card.condition === "shifter") startNote = "敌人原目标 " + fight.enemyBase + "，加上骰子总和。";
     app.innerHTML = banner() + '<main class="shell">' + topStats() +
       '<div class="layout"><section>' +
-      '<div class="card-wrap"><img class="art" alt="' + esc(card.name) + '" src="assets/cards/' + card.file + '">' +
+      '<div class="card-wrap">' + cardImg(card.file, card.name, "art") +
       '<button type="button" class="qmark" data-act="hint" aria-label="规则提示">?</button></div>' +
       '<div class="target"><div><div class="tiny">目标 ' + esc(card.name) + "</div><div class=\"num\">" + esc(goal) + "</div></div>" +
       '<div class="tiny">第 ' + fight.level + " 层" + (fight.phaseN > 1 ? " · 第 " + fight.phaseN + " 击" : "") + "<br>" +
@@ -465,7 +475,7 @@
     var elapsed = dur(Date.now() - run.startedAt);
     var hearts = run.playerHearts || 3;
     var file = run.playerFile || "page-01-card-01.png";
-    return '<div class="topbar"><img class="player-card" alt="' + hearts + ' 心玩家" src="assets/cards/' + file + '">' +
+    return '<div class="topbar">' + cardImg(file, hearts + " 心玩家", "player-card") +
       '<span class="stat">' + esc(VER[run.version]) + " · " + esc(DIF[run.difficulty]) + "</span>" +
       "<span class=\"stat\">生命 <b>" + run.hp + "</b></span>" +
       "<span class=\"stat\">行动 <b>" + run.actionCubes + "</b></span>" +
@@ -484,7 +494,7 @@
   function renderChoice() {
     var cards = run.choice.map(function (id) {
       var c = MK.cardOf(id);
-      return '<button type="button" class="pick" data-act="choose" data-id="' + c.id + '"><img alt="' + esc(c.name) + '" src="assets/cards/' + c.file + '"></button>';
+      return '<button type="button" class="pick" data-act="choose" data-id="' + c.id + '">' + cardImg(c.file, c.name) + "</button>";
     }).join("");
     app.innerHTML = banner() + '<main class="shell">' + topStats() +
       "<h2>选一个现在打，另一个留到第二层</h2><div class=\"cards-2\">" + cards + "</div>" +
@@ -507,7 +517,7 @@
     var bodyDisabled = (!card.heart && !card.cube) || (card.cube && !card.heart && run.actionCubes >= limits.cubes);
     var camp = "";
     if (run.version === "spell") {
-      camp = '<img class="art" alt="Make Camp" src="assets/cards/page-03-card-01.png" style="max-width:280px;margin-bottom:12px">' +
+      camp = cardImg("page-03-card-01.png", "Make Camp", "art", "max-width:280px;margin-bottom:12px") +
         '<p class="tiny">扎营：升级放在这里。法术刃多带了一颗升级骰和一颗行动方块，上限是 ' + limits.dice + " 颗骰、" + limits.cubes + " 颗行动方块。</p>";
     }
     var rightBits = OPS.map(function (op) {

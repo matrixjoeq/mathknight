@@ -12,7 +12,7 @@ const port = 8766;
 const KEY = "mk-spellblade-run";
 
 function serve() {
-  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webp": "image/webp" };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
     const rel = decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname);

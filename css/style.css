@@ -27,6 +27,7 @@ body {
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 img { max-width: 100%; display: block; }
+picture { display: block; max-width: 100%; }
 
 #app { min-height: 100vh; }
 
@@ -94,8 +95,12 @@ img { max-width: 100%; display: block; }
   margin-bottom: 12px;
   font-family: "Avenir Next", "PingFang SC", "Noto Sans SC", sans-serif;
 }
-.player-card {
+.topbar > picture {
   flex: 0 0 100%;
+  max-width: 640px;
+  min-width: 0;
+}
+.player-card {
   width: 100%;
   max-width: 640px;
   height: auto;
@@ -118,10 +123,13 @@ img { max-width: 100%; display: block; }
   justify-items: end;
   gap: 6px;
 }
-.card-wrap img.art {
+.card-wrap picture {
   grid-row: 2;
   width: 100%;
   justify-self: stretch;
+}
+.card-wrap img.art {
+  width: 100%;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: var(--shadow);
@@ -255,7 +263,7 @@ img { max-width: 100%; display: block; }
 .cards-2 { display: grid; gap: 12px; }
 @media (min-width: 720px) { .cards-2 { grid-template-columns: 1fr 1fr; } }
 .pick { padding: 0; overflow: hidden; text-align: left; background: transparent; border-radius: 16px; border: 1px solid var(--line); }
-.pick img { width: 100%; }
+.pick picture, .pick img { width: 100%; }
 
 .hist { display: grid; gap: 8px; }
 .hist button.row {
