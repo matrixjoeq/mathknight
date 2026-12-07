@@ -1643,6 +1643,14 @@ test("open boxes skip a cube already placed and one reserved by the step being w
   assert.equal(MK.openBoxCount(run.fight, "sub"), 1);
 });
 
+test("an open pause freezes the run clock", () => {
+  const run = { startedAt: 1000, pausedMs: 1500, pausedAt: null };
+  assert.equal(MK.elapsedMs(run, 5000), 2500);
+  run.pausedAt = 4000;
+  assert.equal(MK.elapsedMs(run, 5000), 1500);
+  assert.equal(MK.elapsedMs(run, 9000), 1500);
+});
+
 test("every named enemy is covered by a behavior test", () => {
   const missing = Cards.CARDS.filter((c) => !covered.has(c.id)).map((c) => c.id);
   assert.deepEqual(missing, []);

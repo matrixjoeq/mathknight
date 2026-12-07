@@ -229,3 +229,39 @@ test("a chain step stays legal, including a negative result, and a filled operat
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("pause freezes the run clock until play resumes", { timeout: 60000 }, async () => {
+  const server = await serve();
+  const browser = await puppeteer.launch({
+    executablePath: chromePath,
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"]
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800 });
+    page.on("pageerror", (err) => { throw err; });
+    await page.goto(origin(server), { waitUntil: "networkidle0" });
+    await page.evaluate(() => {
+      localStorage.setItem("mk-spellblade-run", JSON.stringify(MK.createRun("base", "easy", () => 0)));
+    });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.click("[data-act=pause]");
+    await page.waitForSelector("[data-act=resume]");
+    const frozen = await page.$eval(".pause-panel [data-clock]", (n) => n.textContent);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const during = await page.evaluate(() => ({
+      text: document.querySelector(".pause-panel [data-clock]").textContent,
+      pausedAt: JSON.parse(localStorage.getItem("mk-spellblade-run")).pausedAt
+    }));
+    assert.equal(during.text, frozen);
+    assert.equal(typeof during.pausedAt, "number");
+    await page.click("[data-act=resume]");
+    assert.equal(await page.$("[data-act=resume]"), null);
+    const pausedMs = await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).pausedMs);
+    assert.ok(pausedMs >= 1000, "paused " + pausedMs);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

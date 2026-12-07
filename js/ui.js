@@ -67,6 +67,7 @@
   function archiveIfNeeded() {
     if (!run || !run.outcome || run.archived) return;
     var now = Date.now();
+    run.endedAt = now;
     var ops = {};
     OPS.forEach(function (op) { ops[op] = run.ops[op].boxes.length; });
     var entry = {
@@ -76,7 +77,7 @@
       outcome: run.outcome,
       startedAt: run.startedAt,
       endedAt: now,
-      durationMs: now - run.startedAt,
+      durationMs: MK.elapsedMs(run, now),
       upgrades: {
         hp: run.hp,
         actionCubes: run.actionCubes,
@@ -166,6 +167,23 @@
       return;
     }
     if (!run) return;
+    if (name === "pause") {
+      if (run.outcome || run.pausedAt) return;
+      hintOpen = false;
+      run.pausedAt = Date.now();
+      save();
+      render();
+      return;
+    }
+    if (name === "resume") {
+      if (!run.pausedAt) return;
+      run.pausedMs = (run.pausedMs || 0) + Math.max(0, Date.now() - run.pausedAt);
+      run.pausedAt = null;
+      save();
+      render();
+      return;
+    }
+    if (run.pausedAt && name !== "abandon" && name !== "hist" && name !== "hist-open" && name !== "back" && name !== "title") return;
     if (name === "hint") { hintOpen = !hintOpen; render(); return; }
     if (name === "close-hint") { hintOpen = false; render(); return; }
     if (name === "solve") return apply(MK.commitSolve(run));
@@ -222,7 +240,7 @@
   }
 
   function handleDrop(target, drag) {
-    if (!run || !run.fight || !drag) return;
+    if (!run || !run.fight || !drag || run.pausedAt) return;
     var zone = target && target.closest ? target.closest("[data-drop]") : null;
     var drop = zone ? zone.getAttribute("data-drop") : "";
     if (drag.kind === "die") {
@@ -245,6 +263,7 @@
     for (var n = 0; n < nodes.length; n++) {
       nodes[n].addEventListener("pointerdown", function (e) {
         if (e.button !== undefined && e.button !== 0) return;
+        if (run && run.pausedAt) return;
         var el = e.currentTarget;
         var startX = e.clientX;
         var startY = e.clientY;
@@ -616,7 +635,7 @@
   }
 
   function railHtml() {
-    var elapsed = dur(Date.now() - run.startedAt);
+    var elapsed = dur(MK.elapsedMs(run, Date.now()));
     var lim = MK.limits(run);
     var fight = run.fight;
     var goal = "";
@@ -642,7 +661,8 @@
       '<span class="stat">行动方块 <b>' + run.actionCubes + "</b>" + cubeExtra + "<small> / " + lim.cubes + "</small></span>" +
       '<span class="stat">骰子 <b>' + run.diceCount + "</b>" + diceExtra + "<small> / " + lim.dice + "</small></span>" +
       layer +
-      '<span class="stat">用时 <b>' + esc(elapsed) + "</b></span>" +
+      '<span class="stat">用时 <b data-clock>' + esc(elapsed) + "</b></span>" +
+      '<button type="button" class="btn ghost" data-act="pause">暂停</button>' +
       '<span class="rail-actions"><button type="button" class="btn ghost" data-act="hist">战史</button>' +
       '<button type="button" class="btn ghost" data-act="abandon">放弃这局</button></span></div>';
   }
@@ -657,8 +677,18 @@
     return '<div class="sticky-stack">' + banner() + '<div class="topbar">' + railHtml() + "</div></div>";
   }
 
+  function pauseModal() {
+    if (!run || !run.pausedAt || run.outcome) return "";
+    var elapsed = dur(MK.elapsedMs(run, Date.now()));
+    return '<div class="modal"><div class="panel pause-panel"><p class="kicker">时间已停</p><h2>这一局暂停了</h2>' +
+      '<p class="pause-time">用时 <b data-clock>' + esc(elapsed) + "</b></p>" +
+      '<p class="tiny">暂停的这段不计入用时。继续之前，不能改算式，也不能重掷。</p>' +
+      '<div class="actions"><button type="button" class="btn primary" data-act="resume">继续</button>' +
+      '<button type="button" class="btn ghost" data-act="abandon">放弃这局</button></div></div></div>';
+  }
+
   function frame(inner, extra) {
-    return '<main class="shell duel">' + topStats() + '<div class="layout">' + inner + "</div>" + sheetHtml() + (extra || "") + "</main>";
+    return '<main class="shell duel">' + topStats() + '<div class="layout">' + inner + "</div>" + sheetHtml() + (extra || "") + pauseModal() + "</main>";
   }
 
   function renderFight() {
@@ -796,10 +826,10 @@
       '<p class="trail">' + esc(trailText(run)) + "</p>";
     var saveNote = card.condition === "chain" || card.condition === "mirror"
       ? '<p class="tiny">这场必须链式计算，不能把旁边的结果塞进同一步。</p>' : "";
-    var play = (uiError ? '<div class="error" role="alert">' + esc(uiError) + "</div>" : "") +
-      "<h3>骰子</h3><p class=\"how\"><b>点一下</b>选中重掷。<b>拖动</b>放进算式、指数或法术。</p>" +
-      '<div class="dice-row">' + (diceHtml || '<span class="tiny">还没掷骰</span>') + "</div>" +
-      "<h3>算式</h3><div class=\"steps\">" + steps + "</div>" +
+    var diceDock = '<div class="' + (fight.awaiting === "nice" ? "dice-block" : "dice-dock") + '">' +
+      "<h3>骰子</h3><p class=\"how\"><b>点一下</b>选中重掷。<b>拖到下面的数字格</b>当作指数，或拖进算式。</p>" +
+      '<div class="dice-row">' + (diceHtml || '<span class="tiny">还没掷骰</span>') + "</div></div>";
+    var exprBlock = "<h3>算式</h3><div class=\"steps\">" + steps + "</div>" +
       (saves ? '<div class="actions">' + saves + "</div>" : "") + saveNote +
       '<p class="drop-hint">拖进下面的虚线。点已经放下的符号可以拿掉。</p>' +
       '<div class="expr" data-drop="expr" data-at="' + fight.expr.length + '">' + exprHtml(fight) + "</div>" +
@@ -813,8 +843,10 @@
     var legend = '<ul class="legend"><li><i class="swatch sw-enchant"></i>附魔，跳过封锁和指数锁</li>' +
       '<li><i class="swatch sw-block"></i>封锁</li><li><i class="swatch sw-dispel"></i>已驱散，占 1 颗行动方块</li>' +
       '<li><i class="swatch sw-exp"></i>指数已放上，确认后锁行</li><li><i class="swatch sw-cube"></i>已放行动方块</li></ul>';
-    var board = "<h3>运算符</h3><p class=\"tiny\">最左一格是你自己的，右边是每次右侧升级加上的。格里的数字是指数。点左边的符号放进算式。先确认这一步，再写下一次运算。指数不占黄方块，确认后那一行锁住，附魔格除外。撤销和清空不消耗生命。</p>" +
-      '<div class="op-board">' + opsHtml + "</div>" + legend + niceGo;
+    var board = "<h3>指数</h3><p class=\"tiny\">把骰子拖到带数字的格子上。最左一列是你自己的，右边是升级加上的。</p>" +
+      '<div class="op-board">' + opsHtml + "</div>" +
+      '<p class="tiny">点左边的符号放进算式。指数不占黄方块，确认后那一行锁住，附魔格除外。撤销和清空不消耗生命。</p>' +
+      legend + niceGo;
     var reference = '<div class="card-wrap">' + cardImg(card.file, card.name, "art") +
       '<button type="button" class="qmark" data-act="hint" aria-label="规则提示">?</button></div>';
     var log = "";
@@ -825,9 +857,10 @@
     }
     var danger = '<div class="danger-zone"><div class="actions">' + reroll +
       '<button type="button" class="btn ghost" data-act="abandon">放弃这局</button></div></div>';
+    var alarm = uiError ? '<div class="error" role="alert">' + esc(uiError) + "</div>" : "";
     var work = fight.awaiting === "nice"
-      ? board + play + spells + log + danger
-      : play + board + spells + log + danger;
+      ? alarm + board + diceDock + exprBlock + spells + log + danger
+      : alarm + '<div class="reach">' + diceDock + board + "</div>" + exprBlock + spells + log + danger;
     app.innerHTML = frame('<section>' + head + reference + '</section><section>' + work + '</section>', hintModal(card));
   }
 
@@ -925,7 +958,7 @@
       return "<li>" + esc(f.name) + " · 第 " + f.level + " 层 · " + esc(RES[f.result] || f.result) + " · 目标 " + esc(f.target) + " · 生命 " + f.hpAfter + "</li>";
     }).join("");
     app.innerHTML = banner() + '<main class="shell panel ' + tone + '"><p class="kicker">试玩构建</p><h2>' + title + "</h2>" +
-      "<p>" + esc(VER[run.version]) + " / " + esc(DIF[run.difficulty]) + " · 用时 " + esc(dur(Date.now() - run.startedAt)) + "</p>" +
+      "<p>" + esc(VER[run.version]) + " / " + esc(DIF[run.difficulty]) + " · 用时 " + esc(dur(MK.elapsedMs(run, run.endedAt || Date.now()))) + "</p>" +
       "<p>生命 " + run.hp + "，骰子 " + run.diceCount + "，行动方块 " + run.actionCubes + "。这一局已写入战史。</p>" +
       "<h3>这一路</h3><ul>" + (fights || "<li>没有打完的敌人。</li>") + "</ul>" +
       '<div class="actions"><button type="button" class="btn primary" data-act="title">返回标题</button>' +
@@ -953,4 +986,12 @@
   run = loadRun();
   if (run && run.outcome) archiveIfNeeded();
   render();
+  setInterval(function () {
+    if (!run || run.outcome) return;
+    var text = dur(MK.elapsedMs(run, Date.now()));
+    var nodes = document.querySelectorAll("[data-clock]");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].textContent !== text) nodes[i].textContent = text;
+    }
+  }, 1000);
 })();

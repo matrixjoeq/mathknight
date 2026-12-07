@@ -1423,6 +1423,14 @@
     return evalTokens(run.fight.expr);
   }
 
+  /* Wall time minus every paused stretch. An open pause freezes the clock. */
+  function elapsedMs(run, now) {
+    now = now || Date.now();
+    var paused = run.pausedMs || 0;
+    if (run.pausedAt) paused += Math.max(0, now - run.pausedAt);
+    return Math.max(0, now - run.startedAt - paused);
+  }
+
   return {
     createRun: createRun,
     cardOf: cardOf,
@@ -1458,6 +1466,7 @@
     abandon: abandon,
     describe: describe,
     preview: preview,
+    elapsedMs: elapsedMs,
     rowExponentCommitted: rowExponentCommitted,
     goalOf: goalOf,
     chainStartOf: chainStartOf,

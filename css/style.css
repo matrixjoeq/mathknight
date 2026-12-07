@@ -380,7 +380,21 @@ picture { display: block; max-width: 100%; }
 .readout b { color: var(--ink); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 .readout.hit b { color: var(--moss); }
 
-.op-board { display: grid; gap: 8px; margin-top: 10px; max-width: 100%; overflow-x: auto; }
+.reach { display: flex; flex-direction: column; gap: 4px; }
+.dice-dock h3, .reach h3 { margin-bottom: 2px; }
+.op-board { display: grid; gap: 8px; margin-top: 4px; max-width: 100%; overflow-x: auto; }
+@media (max-width: 800px) {
+  .dice-dock {
+    position: sticky;
+    top: 11rem;
+    z-index: 16;
+    padding: 8px 10px 10px;
+    background: rgba(16, 22, 14, 0.96);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.4);
+  }
+}
 .op-row { align-items: stretch; }
 .op-btn {
   width: 52px;
@@ -493,6 +507,7 @@ picture { display: block; max-width: 100%; }
 .modal .panel { width: min(560px, 100%); max-height: min(80vh, 640px); overflow: auto; }
 .rule-long { white-space: pre-wrap; }
 .quote { color: var(--gold); font-size: 0.95rem; }
+.pause-time { margin: 8px 0 4px; font-size: 1.6rem; color: var(--gold); font-variant-numeric: tabular-nums; }
 
 .cards-2 { display: grid; gap: 12px; }
 @media (min-width: 720px) { .cards-2 { grid-template-columns: 1fr 1fr; } }
