@@ -137,7 +137,7 @@
       blocks: blocks(R(2, false), R(2, false), R(2, false), R(2, false)),
       condition: "cerulean",
       quote: "SACRIFICE 1HP AND 1 OPERATOR UPGRADE CARD TO REROLL.",
-      hint: "重掷必须同时付出 1 点生命，并拆掉一项已经获得的运算符升级。四种运算各被封锁两格，并偷走 2 颗骰子。"
+      hint: "重掷必须付出 1 点生命，并拆掉一张右侧收起的牌。拆掉的是那一列运算符格，四种运算各少一格。这张牌四种运算各被封锁两格，并偷走 2 颗骰子。"
     }),
     card({
       id: "forgotten-duellist",

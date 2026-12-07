@@ -456,9 +456,10 @@ test("body and operator upgrades follow the symbols on the card", () => {
   });
   const hp4 = bothCap.hp;
   expectWin(bothCap, [0, "/", 1, "+", 2, "+", 3]);
-  assert.equal(MK.chooseUpgrade(bothCap, { type: "body" }).ok, true);
-  assert.equal(bothCap.hp, hp4 + 1);
+  assert.equal(MK.chooseUpgrade(bothCap, { type: "body" }).error, "行动方块已经到上限。");
+  assert.equal(bothCap.hp, hp4);
   assert.equal(bothCap.actionCubes, 6);
+  assert.equal(bothCap.screen, "upgrade");
   const op = newRun("silent-knight", { values: [1, 1, 2, 1], enemy: [4] });
   expectWin(op, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
   assert.equal(MK.chooseUpgrade(op, { type: "op", op: "add" }).error, "右侧的运算要一起收下，不能只拿一种。");
@@ -768,12 +769,7 @@ test("hp rerolls, including the printed prices", () => {
   assert.equal(MK.canReroll(cer).error, "需要一项运算符升级才能重掷。");
   const cer2 = newRun("cerulean-sorcerer", { grant: { add: 1 }, rolls: [face(1), face(1), face(1)] });
   assert.equal(cer2.ops.add.boxes.length, 2);
-  assert.equal(MK.canReroll(cer2).ok, true);
-  const stop5 = stubRandom([face(2)]);
-  try { MK.reroll(cer2, [cer2.fight.dice[0].id], "add"); }
-  finally { stop5(); }
-  assert.equal(cer2.hp, 2);
-  assert.equal(cer2.ops.add.boxes.length, 1);
+  assert.equal(MK.canReroll(cer2).error, "需要一项运算符升级才能重掷。");
 });
 
 test("free condition rerolls", () => {
@@ -1019,9 +1015,12 @@ test("the nice one places extra red cubes before any player roll", () => {
   assert.equal(run.fight.niceLeft, 3);
   assert.equal(MK.validate(run).error, "先放好红方块并掷骰。");
   assert.equal(MK.confirmNice(run).error, "还有能放置的空格。");
-  assert.equal(MK.placeNiceCube(run, "add").error, "这一行没有能放置的空格。");
-  assert.equal(MK.placeNiceCube(run, "sub").ok, true);
-  assert.equal(MK.placeNiceCube(run, "div").ok, true);
+  assert.equal(run.fight.rows.add.boxes[0].blocked, true);
+  assert.equal(run.fight.rows.mul.boxes[0].blocked, true);
+  assert.equal(MK.placeNiceCube(run, "add", 0).error, "这一格不能放红方块。");
+  assert.equal(run.fight.rows.add.boxes[0].blocked, true);
+  assert.equal(MK.placeNiceCube(run, "sub", 0).ok, true);
+  assert.equal(MK.placeNiceCube(run, "div", 0).ok, true);
   assert.equal(run.fight.niceLeft, 1);
   const stop = stubRandom([face(1), face(1), face(1), face(1)]);
   let res;
@@ -1032,22 +1031,25 @@ test("the nice one places extra red cubes before any player roll", () => {
   assert.equal(run.fight.rows.sub.boxes[0].blocked, true);
   assert.equal(run.fight.rows.div.boxes[0].blocked, true);
   const room = newRun("the-nice-one", { grant: { sub: 1 }, rolls: [face(3)] });
-  assert.equal(MK.placeNiceCube(room, "sub").ok, true);
+  assert.equal(MK.placeNiceCube(room, "sub", 0).ok, true);
   assert.equal(room.fight.rows.sub.boxes[1].enchanted, false);
-  assert.equal(room.fight.rows.sub.boxes[1].blocked, true);
+  assert.equal(room.fight.rows.sub.boxes[0].blocked, true);
+  assert.equal(room.fight.rows.sub.boxes[1].blocked, false);
   assert.equal(MK.confirmNice(room).error, "还有能放置的空格。");
-  MK.placeNiceCube(room, "div");
-  MK.placeNiceCube(room, "sub");
+  MK.placeNiceCube(room, "div", 0);
+  MK.placeNiceCube(room, "sub", 1);
   assert.equal(room.fight.niceLeft, 0);
   assert.equal(room.fight.rows.sub.boxes[0].blocked, true);
+  assert.equal(room.fight.rows.sub.boxes[1].blocked, true);
 });
 
 test("nice cubes skip an enchanted box", () => {
   withCard("the-nice-one", (card) => { card.enchanted = ["div"]; }, () => {
     const run = newRun("the-nice-one", { grant: { div: 1 }, rolls: [face(2)] });
-    assert.equal(MK.placeNiceCube(run, "div").ok, true);
+    assert.equal(MK.placeNiceCube(run, "div", 0).error, "这一格不能放红方块。");
     assert.equal(run.fight.rows.div.boxes[0].enchanted, true);
     assert.equal(run.fight.rows.div.boxes[0].blocked, false);
+    assert.equal(MK.placeNiceCube(run, "div", 1).ok, true);
     assert.equal(run.fight.rows.div.boxes[1].enchanted, false);
     assert.equal(run.fight.rows.div.boxes[1].blocked, true);
   });
@@ -1400,6 +1402,217 @@ test("abandon and loss are recorded, and an open run round-trips without a seed"
   assert.equal(copy.fight.cardId, "silent-knight");
   assert.equal(copy.hp, open.hp);
   assert.equal(copy.outcome, null);
+});
+
+test("an exponent drag does not rewrite a confirmed step", () => {
+  const run = newRun("the-grey", { values: [2, 3, 1, 4], enemy: [8] });
+  lay(run, [0, "+", 1]);
+  assert.equal(MK.commitStep(run).value, 5);
+  const refused = MK.setExponent(run, run.fight.dice[0].id, "mul");
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /确认过的步骤/);
+  assert.equal(run.fight.steps[0].text, "2 + 3");
+  assert.equal(run.fight.steps[0].value, 5);
+  assert.equal(run.fight.steps[0].tokens[0].exp, undefined);
+  assert.equal(MK.evalTokens(run.fight.steps[0].tokens).value, 5);
+  assert.deepEqual(MK.placedCubes(run.fight).add, [0]);
+  assert.equal(run.fight.exponents.mul, undefined);
+  assert.equal(MK.setExponent(run, run.fight.dice[3].id, "mul").ok, true);
+  assert.equal(run.fight.steps[0].tokens[0].exp, undefined);
+  assert.equal(MK.evalTokens(run.fight.steps[0].tokens).value, 5);
+  lay(run, [3]);
+  assert.equal(MK.commitStep(run).value, 64);
+  assert.equal(run.fight.steps[1].text, "4^3");
+  assert.equal(run.fight.steps[1].exponent, true);
+  assert.equal(run.fight.steps[0].value, 5);
+  assert.deepEqual(MK.placedCubes(run.fight).add, [0]);
+  assert.deepEqual(MK.placedCubes(run.fight).mul, []);
+  assert.equal(MK.rowExponentCommitted(run.fight, "mul"), true);
+  assert.equal(MK.rowExponentCommitted(run.fight, "add"), false);
+  const again = MK.setExponent(run, run.fight.dice[2].id, "mul");
+  assert.equal(again.ok, false);
+  assert.equal(run.fight.steps[1].value, 64);
+  assert.equal(run.fight.steps[1].tokens[0].exp, 3);
+  assert.equal(run.fight.exponents.mul, run.fight.dice[3].id);
+
+  const same = newRun("the-grey", { grant: { add: 1 }, values: [2, 2, 2, 1], enemy: [6] });
+  lay(same, [0, "+", 1]);
+  assert.equal(MK.commitStep(same).value, 4);
+  assert.equal(MK.setExponent(same, same.fight.dice[0].id, "add").ok, false);
+  assert.equal(same.fight.steps[0].text, "2 + 2");
+  assert.equal(MK.evalTokens(same.fight.steps[0].tokens).value, 4);
+  assert.deepEqual(MK.placedCubes(same.fight).add, [0]);
+  lay(same, [2, "+", 3]);
+  assert.equal(MK.commitStep(same).value, 3);
+  assert.deepEqual(MK.placedCubes(same.fight).add, [0, 1]);
+
+  const hard = newRun("the-grey", {
+    difficulty: "hard",
+    grant: { mul: 1 },
+    values: [2, 3, 1, 4],
+    enemy: [8]
+  });
+  assert.equal(hard.fight.rows.mul.boxes[0].enchanted, true);
+  assert.equal(hard.fight.rows.mul.boxes[1].enchanted, false);
+  lay(hard, [1, "+", 2]);
+  assert.equal(MK.commitStep(hard).value, 4);
+  assert.equal(MK.setExponent(hard, hard.fight.dice[1].id, "mul").ok, false);
+  assert.deepEqual(MK.placedCubes(hard.fight).add, [0]);
+  assert.equal(MK.setExponent(hard, hard.fight.dice[0].id, "mul").ok, true);
+  lay(hard, [0]);
+  assert.equal(MK.commitStep(hard).value, 8);
+  assert.equal(hard.fight.steps[1].text, "2^3");
+  assert.deepEqual(MK.placedCubes(hard.fight).add, [0]);
+  assert.deepEqual(MK.placedCubes(hard.fight).mul, []);
+  assert.equal(MK.insertSaved(hard, 1).ok, true);
+  assert.equal(MK.insertOp(hard, "*").ok, true);
+  assert.equal(MK.insertSaved(hard, 0).ok, true);
+  assert.equal(MK.commitStep(hard).value, 32);
+  assert.equal(hard.fight.rows.mul.boxes[0].enchanted, true);
+  assert.deepEqual(MK.placedCubes(hard.fight).mul, [0]);
+  assert.equal(MK.insertSaved(hard, 2).ok, true);
+  assert.equal(MK.insertOp(hard, "*").ok, true);
+  assert.equal(MK.insertDie(hard, hard.fight.dice[3].id).ok, true);
+  assert.equal(MK.commitStep(hard).error, opErr("mul"));
+  assert.deepEqual(MK.placedCubes(hard.fight).add, [0]);
+  assert.deepEqual(MK.placedCubes(hard.fight).mul, [0]);
+  assert.equal(hard.hp, hard.playerHearts);
+});
+
+test("cerulean removes one tucked column from every operator", () => {
+  const run = MK.createRun("base", "easy", () => 0);
+  function tuck(cardId, nextId) {
+    run.screen = "upgrade";
+    run.resolution = {
+      cardId: cardId,
+      heal: 0, diePenalty: 0, cubePenalty: 0,
+      unusedDice: 0, unusedCubes: 0, hp: run.hp
+    };
+    run.fight = null;
+    run.outcome = null;
+    run.choice = null;
+    run.tier = "l1";
+    run.middle = [nextId];
+    run.level2 = [];
+    run.bossId = null;
+  }
+  const stop = stubRandom([
+    face(1), face(1), face(1), face(1), face(1),
+    face(1), face(1), face(1), face(1), face(1)
+  ]);
+  try {
+    tuck("the-grey", "clockwork-fiend");
+    assert.equal(MK.chooseUpgrade(run, { type: "ops" }).ok, true);
+    tuck("clockwork-fiend", "cerulean-sorcerer");
+    assert.equal(MK.chooseUpgrade(run, { type: "ops" }).ok, true);
+  } finally { stop(); }
+  assert.equal(run.fight.cardId, "cerulean-sorcerer");
+  Cards.OPS.forEach((op) => {
+    assert.equal(run.ops[op].boxes.length, 3, op);
+    assert.equal(run.fight.rows[op].boxes.length, 3, op);
+  });
+  assert.equal(run.ops.sub.boxes[1].inheritedBlock, true);
+  assert.equal(run.ops.mul.boxes[1].inheritedBlock, false);
+  assert.equal(run.ops.mul.boxes[2].inheritedBlock, true);
+  assert.equal(run.ops.sub.boxes[2].inheritedBlock, false);
+  const hp = run.hp;
+  const stop2 = stubRandom([face(2)]);
+  let res;
+  try { res = MK.reroll(run, [run.fight.dice[0].id], 0); }
+  finally { stop2(); }
+  assert.equal(res.ok, true, res.error);
+  assert.equal(run.hp, hp - 1);
+  Cards.OPS.forEach((op) => {
+    assert.equal(run.ops[op].boxes.length, 2, op);
+    assert.equal(run.fight.rows[op].boxes.length, 2, op);
+  });
+  assert.equal(run.ops.mul.boxes[1].inheritedBlock, true);
+  assert.equal(!!run.ops.sub.boxes[1].inheritedBlock, false);
+  assert.equal(!!run.ops.sub.boxes[0].inheritedBlock, false);
+  const tucked = run.upgrades.filter((item) => item.type === "ops");
+  assert.deepEqual(tucked.map((item) => item.cardId), ["clockwork-fiend"]);
+});
+
+test("the nice one can block a left box and leave the right one open", () => {
+  const run = newRun("the-nice-one", { grant: { sub: 1, add: 1 }, rolls: [face(2)] });
+  assert.equal(run.fight.rows.add.boxes[0].blocked, false);
+  assert.equal(run.fight.rows.add.boxes[1].blocked, true);
+  assert.equal(MK.placeNiceCube(run, "add", 1).error, "这一格不能放红方块。");
+  assert.equal(run.fight.rows.add.boxes[1].blocked, true);
+  assert.equal(MK.placeNiceCube(run, "sub", 0).ok, true);
+  assert.equal(run.fight.rows.sub.boxes[0].blocked, true);
+  assert.equal(run.fight.rows.sub.boxes[1].blocked, false);
+  assert.equal(run.fight.rows.add.boxes[0].blocked, false);
+  assert.equal(run.fight.niceLeft, 2);
+});
+
+test("a heart and a cube are refused together when the cube is at the cap", () => {
+  function quiet(run) {
+    run.tier = "l2";
+    run.middle = [];
+    run.level2 = [];
+    run.bossId = null;
+    run.choice = null;
+  }
+  const under = newRun("doom-weaver", {
+    cubes: 6,
+    grant: { add: 1 },
+    values: [1, 1, 2, 1],
+    enemy: [5]
+  });
+  const hp = under.hp;
+  expectWin(under, ["(", 0, "+", 1, ")", "*", 2, "+", 3]);
+  quiet(under);
+  assert.equal(MK.chooseUpgrade(under, { type: "body" }).ok, true);
+  assert.equal(under.hp, hp + 1);
+  assert.equal(under.actionCubes, 7);
+  const capped = newRun("doom-weaver", {
+    cubes: 7,
+    grant: { add: 1 },
+    values: [1, 1, 2, 1],
+    enemy: [5]
+  });
+  const hp2 = capped.hp;
+  expectWin(capped, ["(", 0, "+", 1, ")", "*", 2, "+", 3]);
+  quiet(capped);
+  assert.equal(MK.chooseUpgrade(capped, { type: "body" }).error, "行动方块已经到上限。");
+  assert.equal(capped.hp, hp2);
+  assert.equal(capped.actionCubes, 7);
+  assert.equal(capped.screen, "upgrade");
+  assert.equal(capped.upgrades.some((item) => item.type === "body"), false);
+});
+
+test("a right-side reward adds one column on every row with no cap of 7", () => {
+  const run = newRun("silent-knight", { values: [1, 1, 2, 1], enemy: [4] });
+  expectWin(run, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  Cards.OPS.forEach((op) => {
+    while (run.ops[op].boxes.length < 7) run.ops[op].boxes.push({ enchanted: false, inheritedBlock: false });
+  });
+  run.tier = "l2";
+  run.middle = [];
+  run.level2 = ["the-grey"];
+  run.bossId = null;
+  const stop = stubRandom([face(1), face(1), face(1), face(1), face(1), face(1)]);
+  try { assert.equal(MK.chooseUpgrade(run, { type: "ops" }).ok, true); }
+  finally { stop(); }
+  Cards.OPS.forEach((op) => {
+    assert.equal(run.ops[op].boxes.length, 8, op);
+    assert.equal(run.fight.rows[op].boxes.length, 8, op);
+  });
+
+  const uneven = newRun("silent-knight", { values: [1, 1, 2, 1], enemy: [4] });
+  expectWin(uneven, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  Cards.OPS.forEach((op) => {
+    const target = op === "add" ? 7 : 6;
+    while (uneven.ops[op].boxes.length < target) uneven.ops[op].boxes.push({ enchanted: false, inheritedBlock: false });
+  });
+  uneven.tier = "l2";
+  uneven.middle = [];
+  uneven.level2 = [];
+  uneven.bossId = null;
+  assert.equal(MK.chooseUpgrade(uneven, { type: "ops" }).ok, true);
+  assert.equal(uneven.ops.add.boxes.length, 8);
+  ["sub", "mul", "div"].forEach((op) => assert.equal(uneven.ops[op].boxes.length, 7, op));
 });
 
 test("every named enemy is covered by a behavior test", () => {

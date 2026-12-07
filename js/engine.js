@@ -249,6 +249,7 @@
       rollImpossible: false,
       rerollPick: [],
       removeOp: null,
+      removeColumn: null,
       log: [],
       stolen: steal
     };
@@ -284,21 +285,29 @@
     }
   }
 
-  function legalNiceSlot(fight, op) {
-    var boxes = fight.rows[op].boxes;
-    for (var i = boxes.length - 1; i >= 0; i--) {
-      var b = boxes[i];
-      if (!b.blocked && !b.enchanted) return i;
-    }
-    return -1;
+  /* The card's printed crosses are already blocked. An extra cube goes only on the open box the player picks. */
+  function niceBoxOpen(box) {
+    return !!box && !box.blocked && !box.enchanted;
   }
 
-  function placeNiceCube(run, op) {
+  function anyOpenNice(fight) {
+    for (var i = 0; i < OPS.length; i++) {
+      var boxes = fight.rows[OPS[i]].boxes;
+      for (var j = 0; j < boxes.length; j++) if (niceBoxOpen(boxes[j])) return true;
+    }
+    return false;
+  }
+
+  function placeNiceCube(run, op, index) {
     var fight = run.fight;
     if (!fight || fight.awaiting !== "nice" || fight.niceLeft <= 0) return { ok: false, error: "现在不能放红方块。" };
-    var idx = legalNiceSlot(fight, op);
-    if (idx < 0) return { ok: false, error: "这一行没有能放置的空格。" };
-    fight.rows[op].boxes[idx].blocked = true;
+    if (OPS.indexOf(op) < 0) return { ok: false, error: "没有这一行。" };
+    if (typeof index !== "number" || index !== index || index < 0 || Math.floor(index) !== index) {
+      return { ok: false, error: "先选定要放红方块的格子。" };
+    }
+    var box = fight.rows[op].boxes[index];
+    if (!niceBoxOpen(box)) return { ok: false, error: "这一格不能放红方块。" };
+    box.blocked = true;
     fight.niceLeft -= 1;
     return { ok: true };
   }
@@ -306,9 +315,7 @@
   function confirmNice(run, random) {
     var fight = run.fight;
     if (!fight || fight.awaiting !== "nice") return { ok: false, error: "不需要这一步。" };
-    var any = false;
-    OPS.forEach(function (op) { if (legalNiceSlot(fight, op) >= 0) any = true; });
-    if (fight.niceLeft > 0 && any) return { ok: false, error: "还有能放置的空格。" };
+    if (fight.niceLeft > 0 && anyOpenNice(fight)) return { ok: false, error: "还有能放置的空格。" };
     fight.awaiting = null;
     finishRoll(run, random || Math.random);
     return { ok: true };
@@ -424,6 +431,17 @@
     });
   }
 
+  function dieInCommittedStep(fight, dieId) {
+    var steps = fight.steps || [];
+    for (var s = 0; s < steps.length; s++) {
+      var tokens = steps[s].tokens || [];
+      for (var j = 0; j < tokens.length; j++) {
+        if (tokens[j].dieId === dieId) return true;
+      }
+    }
+    return false;
+  }
+
   function setExponent(run, dieId, op) {
     var fight = run.fight;
     var card = cardOf(fight.cardId);
@@ -434,19 +452,20 @@
     var boxes = fight.rows[op].boxes;
     var home = boxes[0];
     if (home.blocked && !home.dispelled) return { ok: false, error: "这个指数格被封锁了。" };
-    if (fight.exponents[op] && fight.exponents[op] !== dieId) {
-      stripExp(fight, fight.exponents[op]);
+    /* A die already spent in a confirmed step cannot be rewritten into an exponent. */
+    if (dieInCommittedStep(fight, dieId)) return { ok: false, error: "这颗骰子已经在确认过的步骤里。" };
+    var current = fight.exponents[op];
+    if (current && current !== dieId && dieInCommittedStep(fight, current)) {
+      return { ok: false, error: "已经确认的指数不能改写。" };
     }
+    if (current && current !== dieId) stripExp(fight, current);
     OPS.forEach(function (other) {
-      if (other !== op && fight.exponents[other] === dieId) {
-        delete fight.exponents[other];
-      }
+      if (other !== op && fight.exponents[other] === dieId) delete fight.exponents[other];
     });
     fight.exponents[op] = dieId;
     markExponent(fight);
-    /* If the die is already in the expression, stamp the exponent. */
+    /* Stamp only the step still being built. Confirmed steps keep the result they showed. */
     stamp(fight.expr, dieId, op, run.ops[op].exp);
-    fight.steps.forEach(function (s) { stamp(s.tokens, dieId, op, run.ops[op].exp); });
     return { ok: true };
   }
 
@@ -1006,11 +1025,55 @@
     var cost = rerollCost(card);
     if (run.hp < cost) return { ok: false, error: "生命不够支付重掷。" };
     if (card.condition === "cerulean") {
-      var has = false;
-      OPS.forEach(function (op) { if (run.ops[op].boxes.length > 1) has = true; });
-      if (!has) return { ok: false, error: "需要一项运算符升级才能重掷。" };
+      if (rightUpgradeCount(run) < 1) return { ok: false, error: "需要一项运算符升级才能重掷。" };
     }
     return { ok: true, cost: cost, single: card.condition === "pale" };
+  }
+
+  function rightUpgradeCount(run) {
+    var n = 0;
+    (run.upgrades || []).forEach(function (item) {
+      if (item && item.type === "ops") n++;
+    });
+    return n;
+  }
+
+  function rightUpgradeAt(run, which) {
+    var n = 0;
+    var list = run.upgrades || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].type === "ops") {
+        if (n === which) return i;
+        n++;
+      }
+    }
+    return -1;
+  }
+
+  /* which is the tucked card, left to right. Column 0 is the character's own. */
+  function removeTuckedColumn(run, which) {
+    var fight = run.fight;
+    if (typeof which !== "number" || which !== which || which < 0 || Math.floor(which) !== which) {
+      return { ok: false, error: "选择一张要拆掉的右侧牌。" };
+    }
+    var upIndex = rightUpgradeAt(run, which);
+    if (upIndex < 0) return { ok: false, error: "选择一张要拆掉的右侧牌。" };
+    var col = which + 1;
+    var short = false;
+    OPS.forEach(function (op) {
+      if (run.ops[op].boxes.length <= col) short = true;
+    });
+    if (short) return { ok: false, error: "这一列不在每一行上。" };
+    var removed = run.upgrades[upIndex];
+    OPS.forEach(function (op) {
+      run.ops[op].boxes.splice(col, 1);
+      var row = fight && fight.rows[op];
+      if (row && row.boxes.length > col) row.boxes.splice(col, 1);
+    });
+    run.upgrades.splice(upIndex, 1);
+    if (fight) fight.removeColumn = null;
+    var tucked = cardOf(removed.cardId);
+    return { ok: true, name: tucked ? tucked.name : "这张牌" };
   }
 
   function reroll(run, dieIds, removeOp, random) {
@@ -1021,12 +1084,11 @@
     var card = cardOf(fight.cardId);
     if (!dieIds || !dieIds.length) return { ok: false, error: "先点选要重掷的骰子。" };
     if (gate.single && dieIds.length !== 1) return { ok: false, error: "一次只能重掷一颗骰子。" };
+    var removedName = "";
     if (card.condition === "cerulean") {
-      if (!removeOp || run.ops[removeOp].boxes.length < 2) return { ok: false, error: "选择一项要拆掉的运算符升级。" };
-      run.ops[removeOp].boxes.pop();
-      /* The upgrade column is the rightmost one. Leave the character's own column. */
-      if (fight.rows[removeOp].boxes.length > 1) fight.rows[removeOp].boxes.pop();
-      fight.log.push("拆掉了一项 " + Cards.OP_LABEL[removeOp] + " 升级。");
+      var removed = removeTuckedColumn(run, removeOp);
+      if (!removed.ok) return removed;
+      removedName = removed.name;
     }
     run.hp -= gate.cost;
     var shifter = card.condition === "shifter";
@@ -1043,6 +1105,7 @@
     fight.rollNote = enforced.note || "";
     blankExpr(fight, card);
     fight.rerollPick = [];
+    if (removedName) fight.log.push("拆掉了右侧的 " + removedName + "，少了一列运算符格。");
     fight.log.push("重掷了 " + dieIds.length + " 颗骰子，生命 " + (run.hp + gate.cost) + " → " + run.hp + "。");
     return { ok: true };
   }
@@ -1165,24 +1228,21 @@
       run.upgrades.push({ type: "die", cardId: card.id });
     } else if (choice.type === "body") {
       if (!card.heart && !card.cube) return { ok: false, error: "这张牌没有生命或行动方块。" };
+      /* A heart and a cube are one reward. Refuse the card when the cube cannot be taken. */
+      if (card.cube && run.actionCubes >= limits.cubes) return { ok: false, error: "行动方块已经到上限。" };
       var gained = [];
       if (card.heart) { run.hp += 1; gained.push("hp"); }
-      if (card.cube && run.actionCubes < limits.cubes) { run.actionCubes += 1; gained.push("cube"); }
-      else if (card.cube && !card.heart) return { ok: false, error: "行动方块已经到上限。" };
+      if (card.cube) { run.actionCubes += 1; gained.push("cube"); }
       if (!gained.length) return { ok: false, error: "没有可获得的升级。" };
       run.upgrades.push({ type: "body", cardId: card.id, gained: gained });
     } else if (choice.type === "op") {
       return { ok: false, error: "右侧的运算要一起收下，不能只拿一种。" };
     } else if (choice.type === "ops") {
-      var added = [];
+      /* One new column on every row. Rows may already differ; each still gains one cell. */
       OPS.forEach(function (op) {
-        if (run.ops[op].boxes.length >= 7) return;
-        /* Append, so the new column sits to the right of the boxes already in play. */
         run.ops[op].boxes.push(inheritedBox(card, op));
-        added.push(op);
       });
-      if (!added.length) return { ok: false, error: "运算符格已经到上限。" };
-      run.upgrades.push({ type: "ops", cardId: card.id, ops: added });
+      run.upgrades.push({ type: "ops", cardId: card.id, ops: OPS.slice() });
     } else return { ok: false, error: "未知升级。" };
     run.resolution = null;
     proceed(run);

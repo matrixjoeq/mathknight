@@ -625,6 +625,205 @@ async function buildFour(page) {
   await clickVisible(page, '[data-act=paren][data-p=")"]');
 }
 
+async function assertFiveRuleFixes(page) {
+  const snapshot = await page.evaluate((key) => localStorage.getItem(key), KEY);
+  try {
+    await save(page, (key) => {
+      const run = MK.createRun("base", "easy", () => 0);
+      run.hp = 3;
+      run.fight.cardId = "the-grey";
+      run.fight.awaiting = null;
+      run.fight.level = 1;
+      run.fight.enemyDice = [8];
+      run.fight.enemyBase = 8;
+      run.fight.expr = [];
+      run.fight.steps = [];
+      run.fight.caret = 0;
+      run.fight.exponents = {};
+      run.fight.rollImpossible = false;
+      run.fight.rollNote = "";
+      run.fight.rerollPick = [];
+      run.fight.dice = [
+        { id: "gap-a", value: 2 },
+        { id: "gap-b", value: 3 },
+        { id: "gap-c", value: 1 },
+        { id: "gap-d", value: 4 }
+      ];
+      ["add", "sub", "mul", "div"].forEach((op) => {
+        run.fight.rows[op] = { boxes: [{ blocked: false, enchanted: false, dispelled: false, holdsExponent: false }] };
+      });
+      localStorage.setItem(key, JSON.stringify(run));
+    }, KEY);
+    await dropDie(page, 0, ".expr");
+    await clickVisible(page, '[data-act=op][data-op="+"]');
+    await dropDie(page, 1, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /第 1 步 · 2 \+ 3 = 5 · 黄方块/);
+    await dropDie(page, 0, '[data-drop=exponent][data-op=mul]');
+    assert.match(await page.$eval(".error", (n) => n.textContent), /确认过的步骤/);
+    assert.match(await text(page), /第 1 步 · 2 \+ 3 = 5 · 黄方块/);
+    assert.match(await text(page), /用 5/);
+    const agreed = await page.evaluate((key) => {
+      const step = JSON.parse(localStorage.getItem(key)).fight.steps[0];
+      return { shown: step.value, settled: MK.evalTokens(step.tokens).value, exp: step.tokens[0].exp || 0 };
+    }, KEY);
+    assert.equal(agreed.shown, 5);
+    assert.equal(agreed.settled, 5);
+    assert.equal(agreed.exp, 0);
+    assert.equal(await page.$$eval(".box[data-op=add] .cube", (nodes) => nodes.length), 1);
+    await dropDie(page, 3, '[data-drop=exponent][data-op=mul]');
+    await dropDie(page, 3, ".expr");
+    await clickVisible(page, "[data-act=step]");
+    assert.match(await text(page), /4\^3 = 64 · 指数/);
+    assert.match(await text(page), /第 1 步 · 2 \+ 3 = 5 · 黄方块/);
+    assert.equal(await page.$$eval(".box[data-op=add] .cube", (nodes) => nodes.length), 1);
+    assert.equal(await page.$$eval(".box[data-op=mul] .cube", (nodes) => nodes.length), 0);
+    const mul = await readBoxes(page, "mul");
+    assert.ok(classSet(mul[0].cls).has("locked"), "the exponent row did not lock");
+
+    await save(page, (key) => {
+      const run = MK.createRun("spell", "easy", () => 0);
+      function cell(extra) {
+        return Object.assign({ blocked: false, enchanted: false, dispelled: false, holdsExponent: false }, extra || {});
+      }
+      run.fight.cardId = "the-nice-one";
+      run.fight.awaiting = "nice";
+      run.fight.niceLeft = 3;
+      run.fight.dice = [];
+      run.fight.expr = [];
+      run.fight.steps = [];
+      run.fight.rows = {
+        add: { boxes: [cell(), cell({ blocked: true })] },
+        sub: { boxes: [cell(), cell()] },
+        mul: { boxes: [cell({ blocked: true })] },
+        div: { boxes: [cell()] }
+      };
+      localStorage.setItem(key, JSON.stringify(run));
+    }, KEY);
+    assert.equal(await page.$('[data-act=nice][data-op=add][data-i="1"]'), null);
+    await clickVisible(page, '[data-act=nice][data-op=sub][data-i="0"]');
+    const sub = await page.$$eval(".box[data-op=sub]", (nodes) => nodes.map((n) => n.classList.contains("blocked")));
+    const add = await page.$$eval(".box[data-op=add]", (nodes) => nodes.map((n) => n.classList.contains("blocked")));
+    assert.deepEqual(sub, [true, false]);
+    assert.deepEqual(add, [false, true]);
+
+    await save(page, (key) => {
+      const run = MK.createRun("base", "easy", () => 0);
+      function tuck(cardId, nextId) {
+        run.screen = "upgrade";
+        run.resolution = { cardId: cardId, heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: run.hp };
+        run.fight = null;
+        run.outcome = null;
+        run.choice = null;
+        run.tier = "l1";
+        run.middle = [nextId];
+        run.level2 = [];
+        run.bossId = null;
+      }
+      const orig = Math.random;
+      Math.random = () => 0;
+      try {
+        tuck("the-grey", "clockwork-fiend");
+        MK.chooseUpgrade(run, { type: "ops" });
+        tuck("clockwork-fiend", "cerulean-sorcerer");
+        MK.chooseUpgrade(run, { type: "ops" });
+      } finally {
+        Math.random = orig;
+      }
+      localStorage.setItem(key, JSON.stringify(run));
+    }, KEY);
+    const beforeCer = await page.evaluate((key) => {
+      const run = JSON.parse(localStorage.getItem(key));
+      return {
+        hp: run.hp,
+        ops: MK.OPS.map((op) => run.ops[op].boxes.length),
+        rows: MK.OPS.map((op) => run.fight.rows[op].boxes.length)
+      };
+    }, KEY);
+    await clickVisible(page, '[data-act=pick-column][data-i="0"]');
+    await clickVisible(page, ".dice-row .die");
+    await clickVisible(page, "[data-act=reroll]");
+    const afterCer = await page.evaluate((key) => {
+      const run = JSON.parse(localStorage.getItem(key));
+      return {
+        hp: run.hp,
+        ops: MK.OPS.map((op) => run.ops[op].boxes.length),
+        rows: MK.OPS.map((op) => run.fight.rows[op].boxes.length),
+        cards: run.upgrades.filter((item) => item.type === "ops").map((item) => item.cardId)
+      };
+    }, KEY);
+    assert.equal(afterCer.hp, beforeCer.hp - 1);
+    assert.deepEqual(beforeCer.ops, [3, 3, 3, 3]);
+    assert.deepEqual(beforeCer.rows, [3, 3, 3, 3]);
+    assert.deepEqual(afterCer.ops, [2, 2, 2, 2]);
+    assert.deepEqual(afterCer.rows, [2, 2, 2, 2]);
+    assert.deepEqual(afterCer.cards, ["clockwork-fiend"]);
+
+    await save(page, (key) => {
+      const run = MK.createRun("base", "easy", () => 0);
+      run.screen = "upgrade";
+      run.fight = null;
+      run.outcome = null;
+      run.actionCubes = 6;
+      run.hp = 3;
+      run.resolution = { cardId: "forest-titan", heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: 3 };
+      run.tier = "l2";
+      run.middle = [];
+      run.level2 = [];
+      run.bossId = null;
+      localStorage.setItem(key, JSON.stringify(run));
+    }, KEY);
+    await page.waitForSelector("[data-act=up-body]");
+    assert.equal(await page.$eval("[data-act=up-body]", (n) => n.disabled), true);
+    assert.match(await page.$eval("[data-act=up-body]", (n) => n.textContent), /生命/);
+    assert.match(await page.$eval("[data-act=up-body]", (n) => n.textContent), /行动方块/);
+    await clickVisible(page, "[data-act=up-body]");
+    const stayed = await page.evaluate((key) => {
+      const run = JSON.parse(localStorage.getItem(key));
+      const res = MK.chooseUpgrade(run, { type: "body" });
+      return { hp: run.hp, cubes: run.actionCubes, screen: JSON.parse(localStorage.getItem(key)).screen, error: res.error };
+    }, KEY);
+    assert.equal(stayed.screen, "upgrade");
+    assert.equal(stayed.hp, 3);
+    assert.equal(stayed.cubes, 6);
+    assert.match(stayed.error, /上限/);
+
+    await save(page, (key) => {
+      const run = MK.createRun("base", "easy", () => 0);
+      run.screen = "upgrade";
+      run.fight = null;
+      run.outcome = null;
+      run.resolution = { cardId: "silent-knight", heal: 0, diePenalty: 0, cubePenalty: 0, unusedDice: 0, unusedCubes: 0, hp: run.hp };
+      run.tier = "l2";
+      run.middle = [];
+      run.level2 = [];
+      run.bossId = null;
+      MK.OPS.forEach((op) => {
+        const target = op === "add" ? 7 : 6;
+        while (run.ops[op].boxes.length < target) run.ops[op].boxes.push({ enchanted: false });
+      });
+      localStorage.setItem(key, JSON.stringify(run));
+    }, KEY);
+    assert.equal(await page.$eval("[data-act=up-ops]", (n) => n.disabled), false);
+    await clickVisible(page, "[data-act=up-ops]");
+    const grown = await page.evaluate((key) => {
+      const run = JSON.parse(localStorage.getItem(key));
+      const out = {};
+      MK.OPS.forEach((op) => { out[op] = run.ops[op].boxes.length; });
+      return out;
+    }, KEY);
+    assert.equal(grown.add, 8);
+    assert.equal(grown.sub, 7);
+    assert.equal(grown.mul, 7);
+    assert.equal(grown.div, 7);
+    await fits(page);
+  } finally {
+    await page.evaluate((key, raw) => localStorage.setItem(key, raw), KEY, snapshot);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(".qmark");
+  }
+}
+
 async function play(page) {
   await page.goto("http://127.0.0.1:" + port + "/", { waitUntil: "networkidle0" });
   await page.evaluate(() => localStorage.clear());
@@ -654,6 +853,7 @@ async function play(page) {
   await assertHintOutsideCard(page);
   await assertExponentRowLocks(page);
   await assertExponentSameExpression(page);
+  await assertFiveRuleFixes(page);
 
   await save(page, () => {
     const run = JSON.parse(localStorage.getItem("mk-spellblade-run"));
@@ -894,8 +1094,8 @@ async function play(page) {
     if (!run.fight.rows.add.boxes[1]) run.fight.rows.add.boxes.push({ blocked: true, enchanted: false, dispelled: false, holdsExponent: false });
     localStorage.setItem("mk-spellblade-run", JSON.stringify(run));
   });
-  await clickVisible(page, '[data-act=pick-op][data-op=add]');
-  assert.match(await page.$eval('[data-act=pick-op][data-op=add]', (n) => n.className), /primary/);
+  await clickVisible(page, '[data-act=pick-column][data-i="0"]');
+  assert.match(await page.$eval('[data-act=pick-column][data-i="0"]', (n) => n.className), /primary/);
   await clickVisible(page, ".dice-row .die");
   await clickVisible(page, "[data-act=reroll]");
 
@@ -996,7 +1196,7 @@ async function play(page) {
   await fits(page);
 }
 
-test("player controls work on a phone, a tablet, and a desktop", { timeout: 240000 }, async () => {
+test("player controls work on a phone, a tablet, and a desktop", { timeout: 420000 }, async () => {
   const server = await serve();
   const browser = await puppeteer.launch({
     executablePath: "/usr/bin/google-chrome",

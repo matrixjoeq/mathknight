@@ -165,6 +165,7 @@ picture { display: block; max-width: 100%; }
 .stat b { color: var(--ink); }
 
 .layout { display: grid; gap: 16px; }
+.layout > section { min-width: 0; }
 @media (min-width: 980px) {
   .layout { grid-template-columns: minmax(260px, 420px) minmax(0, 1fr); align-items: start; }
 }
@@ -259,7 +260,7 @@ picture { display: block; max-width: 100%; }
 }
 .token.carry { background: #3d3420; color: var(--gold); }
 
-.op-board { display: grid; gap: 8px; margin-top: 10px; }
+.op-board { display: grid; gap: 8px; margin-top: 10px; max-width: 100%; overflow-x: auto; }
 .op-row { align-items: stretch; }
 .op-btn {
   width: 52px;
@@ -297,6 +298,21 @@ picture { display: block; max-width: 100%; }
 .box.blocked,
 .box.locked { background: rgba(196, 75, 60, 0.85); color: white; border-color: #8d2a22; }
 .box .mark { font-size: 1.3rem; }
+.box .place-hit {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  min-height: 0;
+  cursor: pointer;
+  z-index: 1;
+}
 
 .spell {
   margin-top: 12px;

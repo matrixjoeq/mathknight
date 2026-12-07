@@ -180,10 +180,15 @@
       return;
     }
     if (name === "rm") return apply(MK.removeAt(run, Number(el.getAttribute("data-i"))));
-    if (name === "nice") return apply(MK.placeNiceCube(run, el.getAttribute("data-op")));
+    if (name === "nice") return apply(MK.placeNiceCube(run, el.getAttribute("data-op"), Number(el.getAttribute("data-i"))));
     if (name === "nice-go") return apply(MK.confirmNice(run));
-    if (name === "reroll") return apply(MK.reroll(run, run.fight.rerollPick || [], run.fight.removeOp || null));
-    if (name === "pick-op") { run.fight.removeOp = el.getAttribute("data-op"); save(); render(); return; }
+    if (name === "reroll") return apply(MK.reroll(run, run.fight.rerollPick || [], run.fight.removeColumn));
+    if (name === "pick-column") {
+      run.fight.removeColumn = Number(el.getAttribute("data-i"));
+      save();
+      render();
+      return;
+    }
     if (name === "vanish") return apply(MK.vanish(run));
     if (name === "giveup") return apply(MK.giveUp(run));
     if (name === "abandon") return apply(MK.abandon(run));
@@ -405,11 +410,13 @@
         var expBtn = fight.exponents[op] && home
           ? '<button type="button" class="tiny" data-act="clear-exp" data-op="' + op + '">取下</button>' : "";
         var cubeMark = hasCube ? '<i class="cube" aria-label="行动方块"></i>' : "";
-        return '<div class="' + cls + '" data-drop="exponent" data-op="' + op + '"><span class="mark">' + x + "</span>" + cubeMark + extra + expBtn + "</div>";
+        var place = "";
+        if (fight.awaiting === "nice" && !b.blocked && !b.enchanted) {
+          place = '<button type="button" class="place-hit" data-act="nice" data-op="' + op + '" data-i="' + i + '" aria-label="放红方块">放</button>';
+        }
+        return '<div class="' + cls + '" data-drop="exponent" data-op="' + op + '"><span class="mark">' + x + "</span>" + cubeMark + extra + expBtn + place + "</div>";
       }).join("");
-      var nice = fight.awaiting === "nice"
-        ? '<button type="button" class="btn" data-act="nice" data-op="' + op + '">放红方块</button>' : "";
-      return '<div class="op-row"><button type="button" class="op-btn" data-act="op" data-op="' + CHARS[op] + '">' + LABELS[op] + "</button>" + boxes + nice + "</div>";
+      return '<div class="op-row"><button type="button" class="op-btn" data-act="op" data-op="' + CHARS[op] + '">' + LABELS[op] + "</button>" + boxes + "</div>";
     }).join("");
     var spells = "";
     if (run.version === "spell") {
@@ -436,9 +443,14 @@
       } else {
         var cer = "";
         if (card.condition === "cerulean") {
-          cer = OPS.filter(function (op) { return run.ops[op].boxes.length > 1; }).map(function (op) {
-            var on = run.fight.removeOp === op ? " primary" : "";
-            return '<button type="button" class="btn' + on + '" data-act="pick-op" data-op="' + op + '">拆掉 ' + LABELS[op] + "</button>";
+          var tuckedN = 0;
+          cer = (run.upgrades || []).filter(function (item) { return item && item.type === "ops"; }).map(function (item) {
+            var tucked = MK.cardOf(item.cardId);
+            var on = run.fight.removeColumn === tuckedN ? " primary" : "";
+            var label = "拆掉 " + (tucked ? tucked.name : "这张牌");
+            var btn = '<button type="button" class="btn' + on + '" data-act="pick-column" data-i="' + tuckedN + '">' + esc(label) + "</button>";
+            tuckedN += 1;
+            return btn;
           }).join("");
         }
         reroll = cer + '<button type="button" class="btn" data-act="reroll">重掷所选（' + gate.cost + " 生命" + (gate.single ? "，仅一颗" : "") + "）</button>";
@@ -556,7 +568,7 @@
     if (card.heart) bits.push("+1 生命");
     if (card.cube) bits.push("+1 行动方块");
     var bodyLabel = bits.length ? "左侧全部收下（" + bits.join("，") + "）" : "左侧没有生命或行动方块";
-    var bodyDisabled = (!card.heart && !card.cube) || (card.cube && !card.heart && run.actionCubes >= limits.cubes);
+    var bodyDisabled = (!card.heart && !card.cube) || (card.cube && run.actionCubes >= limits.cubes);
     var camp = "";
     if (run.version === "spell") {
       camp = cardImg("page-03-card-01.png", "Make Camp", "art", "max-width:280px;margin-bottom:12px") +
@@ -571,14 +583,13 @@
       if (enchanted) bit += "附魔";
       return bit;
     }).join("，");
-    var opsFull = OPS.every(function (op) { return run.ops[op].boxes.length >= 7; });
     app.innerHTML = banner() + '<main class="shell">' + topStats() + camp +
       '<section class="panel"><h2>击败了 ' + esc(card.name) + "</h2><p>" + lines.join("") + " 现在生命 " + run.hp + "。</p>" +
       '<div class="reward-show">' + cardImg(card.file, card.name, "reward-card") + "</div>" +
       "<h3>三选一</h3><div class=\"actions\">" +
       '<button type="button" class="btn" data-act="up-die"' + (run.diceCount >= limits.dice ? " disabled" : "") + ">放弃这张牌，换一颗骰子</button>" +
       '<button type="button" class="btn" data-act="up-body"' + (bodyDisabled ? " disabled" : "") + ">" + esc(bodyLabel) + "</button>" +
-      '<button type="button" class="btn" data-act="up-ops"' + (opsFull ? " disabled" : "") + ">右侧全部收下</button>" +
+      '<button type="button" class="btn" data-act="up-ops">右侧全部收下</button>' +
       "</div><p class=\"tiny\">看这张牌再选。放弃它换一颗骰子。左侧的心和方块一次收下。右侧一次收下整列：" + esc(rightBits) + "。封锁和附魔只留在新的那一列，之后每场都在。</p></section></main>";
   }
 
