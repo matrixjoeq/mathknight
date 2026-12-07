@@ -9,6 +9,8 @@ const puppeteer = require("puppeteer-core");
 
 const root = path.resolve(__dirname, "..");
 const port = 8766;
+const chromePath = ["/usr/bin/google-chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((p) => fs.existsSync(p));
+if (!chromePath) throw new Error("需要本机的 Google Chrome 才能跑界面测试");
 const KEY = "mk-spellblade-run";
 
 function serve() {
@@ -906,7 +908,7 @@ async function play(page) {
   await page.waitForSelector(".expr .token");
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).id), runId);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("mk-spellblade-run")).hp), hp);
-  assert.deepEqual(await page.$$eval(".dice-row .die", (nodes) => nodes.map((n) => n.getAttribute("aria-label"))), ["1点", "1点", "2点", "1点"]);
+  assert.deepEqual(await page.$$eval(".dice-row .die", (nodes) => nodes.map((n) => n.getAttribute("aria-label"))), ["1点，已在算式里", "1点", "2点", "1点"]);
   assert.match(await page.$eval(".expr", (n) => n.textContent), /1/);
   assert.match(await page.$eval(".expr", (n) => n.textContent), /\+/);
   assert.equal(await page.$eval("img.art", (n) => n.alt), "Silent Knight");
@@ -1199,7 +1201,7 @@ async function play(page) {
 test("player controls work on a phone, a tablet, and a desktop", { timeout: 420000 }, async () => {
   const server = await serve();
   const browser = await puppeteer.launch({
-    executablePath: "/usr/bin/google-chrome",
+    executablePath: chromePath,
     headless: true,
     args: ["--no-sandbox", "--disable-dev-shm-usage"]
   });

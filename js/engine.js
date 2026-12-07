@@ -659,6 +659,35 @@
     return out;
   }
 
+  /* Boxes that can still take a cube. pendingTokens is the step being written;
+     a legal step is reserved the same way a committed step is. */
+  function openBoxCount(fight, op, pendingTokens) {
+    var lists = (fight.steps || []).map(function (s) { return s.tokens; });
+    var dangling = pendingTokens && pendingTokens.length === 1 && pendingTokens[0].carry;
+    if (pendingTokens && pendingTokens.length && !dangling && evalTokens(pendingTokens).ok) lists.push(pendingTokens);
+    var placed = placeAll(fight, lists);
+    var occupied = {};
+    var locked = rowExponentCommitted(fight, op);
+    if (placed.ok) {
+      placed.placements.forEach(function (p) {
+        if (p.op === op) occupied[p.index] = true;
+      });
+      lists.forEach(function (tokens) {
+        if (stepUsesExponent(tokens, op)) locked = true;
+      });
+    } else {
+      placedCubes(fight)[op].forEach(function (i) { occupied[i] = true; });
+    }
+    var n = 0;
+    var boxes = fight.rows[op].boxes;
+    for (var i = 0; i < boxes.length; i++) {
+      if (occupied[i]) continue;
+      if (!boxAcceptsCube(boxes[i], locked)) continue;
+      n++;
+    }
+    return n;
+  }
+
   function hitDispelled(fight, placements) {
     for (var i = 0; i < placements.length; i++) {
       var p = placements[i];
@@ -1137,7 +1166,7 @@
     return winFight(run, check);
   }
 
-  function winFight(run, check) {
+  function settlePreview(run, check) {
     var fight = run.fight;
     var card = cardOf(fight.cardId);
     var physical = {};
@@ -1151,7 +1180,21 @@
     if (card.condition === "unused-die-hp") diePenalty = unusedDice * (card.params.hp || 1);
     else if (card.condition === "unused-cube-hp") cubePenalty = unusedCubes;
     else heal = unusedDice;
-    run.hp = Math.max(0, run.hp + heal - diePenalty - cubePenalty);
+    return {
+      unusedDice: unusedDice,
+      unusedCubes: unusedCubes,
+      heal: heal,
+      diePenalty: diePenalty,
+      cubePenalty: cubePenalty,
+      hp: Math.max(0, run.hp + heal - diePenalty - cubePenalty)
+    };
+  }
+
+  function winFight(run, check) {
+    var fight = run.fight;
+    var card = cardOf(fight.cardId);
+    var pay = settlePreview(run, check);
+    run.hp = pay.hp;
     run.historyFights.push({
       cardId: card.id,
       name: card.name,
@@ -1163,12 +1206,12 @@
     });
     run.resolution = {
       cardId: card.id,
-      heal: heal,
-      diePenalty: diePenalty,
-      cubePenalty: cubePenalty,
-      unusedDice: unusedDice,
-      unusedCubes: unusedCubes,
-      hp: run.hp
+      heal: pay.heal,
+      diePenalty: pay.diePenalty,
+      cubePenalty: pay.cubePenalty,
+      unusedDice: pay.unusedDice,
+      unusedCubes: pay.unusedCubes,
+      hp: pay.hp
     };
     run.fight = null;
     run.screen = "upgrade";
@@ -1404,6 +1447,8 @@
     undoAction: undoAction,
     insertSaved: insertSaved,
     placedCubes: placedCubes,
+    openBoxCount: openBoxCount,
+    settlePreview: settlePreview,
     reroll: reroll,
     canReroll: canReroll,
     vanish: vanish,

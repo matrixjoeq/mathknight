@@ -1615,6 +1615,34 @@ test("a right-side reward adds one column on every row with no cap of 7", () => 
   ["sub", "mul", "div"].forEach((op) => assert.equal(uneven.ops[op].boxes.length, 7, op));
 });
 
+test("settlement preview is the life change a win applies", () => {
+  const run = newRun("the-grey", { values: [1, 1, 2, 1, 3], enemy: [4], hp: 5, dice: 5 });
+  lay(run, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  const check = MK.validate(run);
+  assert.equal(check.ok, true, check.error);
+  const preview = MK.settlePreview(run, check);
+  const before = run.hp;
+  assert.equal(MK.commitSolve(run).ok, true);
+  assert.equal(run.resolution.heal, preview.heal);
+  assert.equal(run.resolution.diePenalty, preview.diePenalty);
+  assert.equal(run.resolution.cubePenalty, preview.cubePenalty);
+  assert.equal(run.resolution.unusedDice, preview.unusedDice);
+  assert.equal(run.hp, preview.hp);
+  assert.equal(run.hp, before + preview.heal - preview.diePenalty - preview.cubePenalty);
+  assert.equal(preview.heal, 1);
+});
+
+test("open boxes skip a cube already placed and one reserved by the step being written", () => {
+  const run = newRun("silent-knight", { values: [1, 1, 2, 1], enemy: [9] });
+  assert.equal(MK.openBoxCount(run.fight, "add"), 1);
+  lay(run, [0, "+", 1]);
+  assert.equal(MK.openBoxCount(run.fight, "add", run.fight.expr), 0);
+  assert.equal(MK.openBoxCount(run.fight, "sub", run.fight.expr), 1);
+  assert.equal(MK.commitStep(run).value, 2);
+  assert.equal(MK.openBoxCount(run.fight, "add"), 0);
+  assert.equal(MK.openBoxCount(run.fight, "sub"), 1);
+});
+
 test("every named enemy is covered by a behavior test", () => {
   const missing = Cards.CARDS.filter((c) => !covered.has(c.id)).map((c) => c.id);
   assert.deepEqual(missing, []);
