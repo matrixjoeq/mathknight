@@ -384,6 +384,7 @@ test("dice steal comes out before the roll and does not heal", () => {
 test("minimum four dice, extras may sit out and heal one each", () => {
   const run = newRun("silent-knight", {
     dice: 5,
+    hp: 1,
     values: [1, 1, 2, 1, 6],
     enemy: [4]
   });
@@ -745,6 +746,7 @@ test("hp rerolls, including the printed prices", () => {
   expectWin(run, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
   assert.equal(run.historyFights[0].result, "win");
   const flame = newRun("flameborn", {
+    difficulty: "hard",
     hp: 4,
     rolls: [face(2), face(3), face(2), face(2)],
     values: [3, 2, 2],
@@ -1615,8 +1617,66 @@ test("a right-side reward adds one column on every row with no cap of 7", () => 
   ["sub", "mul", "div"].forEach((op) => assert.equal(uneven.ops[op].boxes.length, 7, op));
 });
 
+test("unused-die healing cannot pass the current life cap", () => {
+  const full = newRun("silent-knight", {
+    dice: 6,
+    values: [1, 1, 2, 1, 6, 5],
+    enemy: [4]
+  });
+  assert.equal(MK.maxHp(full), 3);
+  assert.equal(full.hp, 3);
+  expectWin(full, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  assert.equal(full.resolution.unusedDice, 2);
+  assert.equal(full.resolution.heal, 0);
+  assert.equal(full.hp, 3);
+
+  const short = newRun("silent-knight", {
+    dice: 6,
+    hp: 2,
+    values: [1, 1, 2, 1, 6, 5],
+    enemy: [4]
+  });
+  expectWin(short, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  assert.equal(short.resolution.unusedDice, 2);
+  assert.equal(short.resolution.heal, 1);
+  assert.equal(short.hp, 3);
+
+  const raised = newRun("the-grey", {
+    dice: 6,
+    hp: 1,
+    values: [1, 1, 2, 1, 6, 5],
+    enemy: [4],
+    rolls: [face(4), face(1), face(1), face(2), face(1), face(6), face(5)]
+  });
+  expectWin(raised, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  assert.equal(raised.resolution.heal, 2);
+  assert.equal(raised.hp, 3);
+  raised.tier = "l1";
+  raised.middle = ["silent-knight"];
+  raised.level2 = [];
+  raised.bossId = null;
+  const stop = stubRandom([
+    face(4), face(1), face(1), face(2), face(1), face(6), face(5)
+  ]);
+  try { assert.equal(MK.chooseUpgrade(raised, { type: "body" }).ok, true); }
+  finally { stop(); }
+  assert.equal(raised.hp, 4);
+  assert.equal(MK.maxHp(raised), 4);
+  assert.equal(raised.fight.cardId, "silent-knight");
+  assert.equal(raised.fight.dice.length, 6);
+  raised.hp = 3;
+  raised.fight.dice.forEach((d, i) => { d.value = [1, 1, 2, 1, 6, 5][i]; });
+  raised.fight.enemyDice = [4];
+  raised.fight.enemyBase = 4;
+  expectWin(raised, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
+  assert.equal(raised.resolution.unusedDice, 2);
+  assert.equal(raised.resolution.heal, 1);
+  assert.equal(raised.hp, 4);
+  assert.equal(MK.maxHp(raised), 4);
+});
+
 test("settlement preview is the life change a win applies", () => {
-  const run = newRun("the-grey", { values: [1, 1, 2, 1, 3], enemy: [4], hp: 5, dice: 5 });
+  const run = newRun("the-grey", { values: [1, 1, 2, 1, 3], enemy: [4], hp: 1, dice: 5 });
   lay(run, ["(", 0, "+", 1, ")", "*", "(", 2, "/", 3, ")"]);
   const check = MK.validate(run);
   assert.equal(check.ok, true, check.error);

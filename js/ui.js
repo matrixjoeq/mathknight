@@ -456,6 +456,7 @@
     if (pay.diePenalty) why = "未用的 " + pay.unusedDice + " 颗骰子失去 " + pay.diePenalty + " 点生命";
     else if (pay.cubePenalty) why = "未用的 " + pay.unusedCubes + " 颗行动方块失去 " + pay.cubePenalty + " 点生命";
     else if (pay.heal) why = "未用的 " + pay.unusedDice + " 颗骰子回复 " + pay.heal + " 点生命";
+    else if (pay.unusedDice) why = "未用的 " + pay.unusedDice + " 颗骰子不能把生命回复到上限以上";
     return "可以结算。" + why + "。生命 " + run.hp + " → " + pay.hp + "。";
   }
 
@@ -916,6 +917,7 @@
     var limits = MK.limits(run);
     var lines = [];
     if (res.heal) lines.push("未使用的骰子回复了 " + res.heal + " 点生命。");
+    else if (res.unusedDice && !res.diePenalty && !res.cubePenalty) lines.push("未使用的骰子没有回复，生命已经到达上限。");
     if (res.diePenalty) lines.push("未使用的骰子使你失去 " + res.diePenalty + " 点生命。");
     if (res.cubePenalty) lines.push("未使用的行动方块使你失去 " + res.cubePenalty + " 点生命。");
     if (!lines.length) lines.push("这次没有因为剩余骰子或方块改变生命。");
@@ -966,6 +968,7 @@
   }
 
   function render() {
+    if (run) MK.normalizeHp(run);
     if (view === "history") { renderHistory(); return; }
     if (view === "history-detail") { renderDetail(); return; }
     if (!run) { renderTitle(); return; }

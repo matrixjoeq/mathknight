@@ -563,14 +563,15 @@
     var card = cardOf(fight.cardId);
     if (run.version !== "spell") return { ok: false, error: "基础局不能使用法术。" };
     if (fight.dark) return { ok: false, error: "Dark Link 一场只能用一次。" };
-    if (run.hp < 1) return { ok: false, error: "没有生命可以牺牲。" };
+    var hp = legalHp(run);
+    if (hp < 1) return { ok: false, error: "没有生命可以牺牲。" };
     var d = findDie(fight, dieId);
     if (!d) return { ok: false, error: "把一颗仍在手中的骰子用于 Dark Link。" };
     var before = goalOf(fight, card);
     if (card.condition === "mirror") before = chainStartOf(fight, card);
     var next = before - d.value;
     if (next < 1 && card.condition !== "mirror") return { ok: false, error: "新的目标数必须还能被解开。" };
-    run.hp -= 1;
+    run.hp = hp - 1;
     fight.dark = { dieId: d.id, amount: d.value };
     fight.log.push("Dark Link：牺牲 1 点生命，目标减少 " + d.value + "。这颗骰子仍可使用。");
     if (card.condition === "mirror" && fight.mirrorDieId) {
@@ -1041,6 +1042,32 @@
     };
   }
 
+  /* Printed hearts, plus one for each left-side reward that granted a heart. */
+  function maxHp(run) {
+    var base = run.playerHearts;
+    if (typeof base !== "number") base = 3;
+    var extra = 0;
+    var list = run.upgrades || [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (item && item.type === "body" && item.gained && item.gained.indexOf("hp") >= 0) extra += 1;
+    }
+    return base + extra;
+  }
+
+  function legalHp(run) {
+    var hp = run.hp;
+    var cap = maxHp(run);
+    if (hp > cap) return cap;
+    if (hp < 0) return 0;
+    return hp;
+  }
+
+  function normalizeHp(run) {
+    run.hp = legalHp(run);
+    return run.hp;
+  }
+
   function rerollCost(card) {
     if (card.condition === "reroll-cost") return card.params.cost || 2;
     return 1;
@@ -1052,7 +1079,7 @@
     if (card.condition === "vanish") return { ok: false, error: "不能重掷。解不开的话，这张牌会消失。" };
     if (card.condition === "stuck") return { ok: false, error: "不能重掷。" };
     var cost = rerollCost(card);
-    if (run.hp < cost) return { ok: false, error: "生命不够支付重掷。" };
+    if (legalHp(run) < cost) return { ok: false, error: "生命不够支付重掷。" };
     if (card.condition === "cerulean") {
       if (rightUpgradeCount(run) < 1) return { ok: false, error: "需要一项运算符升级才能重掷。" };
     }
@@ -1119,7 +1146,8 @@
       if (!removed.ok) return removed;
       removedName = removed.name;
     }
-    run.hp -= gate.cost;
+    var spentFrom = legalHp(run);
+    run.hp = spentFrom - gate.cost;
     var shifter = card.condition === "shifter";
     if (shifter) fight.dark = null;
     undoRoot(run);
@@ -1135,7 +1163,7 @@
     blankExpr(fight, card);
     fight.rerollPick = [];
     if (removedName) fight.log.push("拆掉了右侧的 " + removedName + "，少了一列运算符格。");
-    fight.log.push("重掷了 " + dieIds.length + " 颗骰子，生命 " + (run.hp + gate.cost) + " → " + run.hp + "。");
+    fight.log.push("重掷了 " + dieIds.length + " 颗骰子，生命 " + spentFrom + " → " + run.hp + "。");
     return { ok: true };
   }
 
@@ -1180,13 +1208,28 @@
     if (card.condition === "unused-die-hp") diePenalty = unusedDice * (card.params.hp || 1);
     else if (card.condition === "unused-cube-hp") cubePenalty = unusedCubes;
     else heal = unusedDice;
+    var cap = maxHp(run);
+    var current = run.hp;
+    if (current > cap) current = cap;
+    if (current < 0) current = 0;
+    var hp;
+    if (diePenalty || cubePenalty) {
+      heal = 0;
+      hp = current - diePenalty - cubePenalty;
+      if (hp < 0) hp = 0;
+    } else {
+      var room = cap - current;
+      if (heal > room) heal = room;
+      if (heal < 0) heal = 0;
+      hp = current + heal;
+    }
     return {
       unusedDice: unusedDice,
       unusedCubes: unusedCubes,
       heal: heal,
       diePenalty: diePenalty,
       cubePenalty: cubePenalty,
-      hp: Math.max(0, run.hp + heal - diePenalty - cubePenalty)
+      hp: hp
     };
   }
 
@@ -1263,6 +1306,7 @@
 
   function chooseUpgrade(run, choice) {
     if (run.screen !== "upgrade") return { ok: false, error: "现在不是升级。" };
+    run.hp = legalHp(run);
     var limits = Cards.LIMITS[run.version];
     var card = cardOf(run.resolution.cardId);
     if (choice.type === "die") {
@@ -1287,6 +1331,8 @@
       });
       run.upgrades.push({ type: "ops", cardId: card.id, ops: OPS.slice() });
     } else return { ok: false, error: "未知升级。" };
+    /* The heart is already added, and the cap now includes it. */
+    run.hp = legalHp(run);
     run.resolution = null;
     proceed(run);
     return { ok: true };
@@ -1457,6 +1503,8 @@
     placedCubes: placedCubes,
     openBoxCount: openBoxCount,
     settlePreview: settlePreview,
+    maxHp: maxHp,
+    normalizeHp: normalizeHp,
     reroll: reroll,
     canReroll: canReroll,
     vanish: vanish,
