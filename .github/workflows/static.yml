@@ -9,11 +9,13 @@ on:
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages.
+# actions: write is required to delete a previous attempt's artifact.
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 
 # Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
 # However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
@@ -33,6 +35,23 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      # A whole-workflow re-run uploads another github-pages artifact, and
+      # deploy-pages accepts exactly one. Remove any already stored on this run.
+      - name: Delete earlier github-pages artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          ids="$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "github-pages") | .id')" || exit 1
+          if [ -z "$ids" ]; then
+            echo "No github-pages artifact on this run yet."
+            exit 0
+          fi
+          for id in $ids; do
+            echo "Deleting github-pages artifact ${id}"
+            gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}"
+          done
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
